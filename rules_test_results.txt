@@ -1,6 +1,6 @@
 Firestore security rules test
 Project: agentic-lender-be30f
-Run: 2026-10-24 18:29
+Run: 2026-10-25 15:27
 Accounts: borrower@test.com (borrower), broker@test.com (broker), underwriter@test.com (underwriter)
 
 PASS  TC4.1   Borrower reads their own application                               expected ALLOW got ALLOW (HTTP 200)

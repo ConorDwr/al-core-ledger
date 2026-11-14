@@ -1,0 +1,27 @@
+Core API test (token verification and role checks)
+Run: 2026-11-14 20:54   API: http://localhost:5000
+
+PASS  API-1    No token                                                         expected HTTP 401 got 401
+PASS  API-2    Invalid token                                                    expected HTTP 401 got 401
+PASS  API-3    Borrower /me returns their role                                  expected HTTP 200 got 200
+PASS  API-4a   Borrower creates a valid application                             expected HTTP 201 got 201
+PASS  API-4b   Server sets borrowerId to the caller and status to Applied       expected HTTP 200 got 200
+PASS  API-5    Missing required field                                           expected HTTP 400 got 400
+PASS  API-6    Client sends a server-owned field (txHash)                       expected HTTP 400 got 400
+PASS  API-7    Number sent as text                                              expected HTTP 400 got 400
+PASS  API-8    Broker cannot create applications                                expected HTTP 403 got 403
+PASS  API-9    Underwriter cannot create applications                           expected HTTP 403 got 403
+PASS  API-10   Borrower lists only their own applications                       expected HTTP 200 got 200
+PASS  API-11   Borrower reads someone else's application                        expected HTTP 403 got 403
+PASS  API-12   Broker lists only their assigned applications                    expected HTTP 200 got 200
+PASS  API-13a  Broker reads an assigned application                             expected HTTP 200 got 200
+PASS  API-13b  Broker reads an unassigned application                           expected HTTP 403 got 403
+PASS  API-14a  Underwriter lists all applications                               expected HTTP 200 got 200
+PASS  API-14b  Underwriter reads any application                                expected HTTP 200 got 200
+PASS  API-15   Unknown application id                                           expected HTTP 404 got 404
+PASS  API-16   Account with no role cannot read applications                    expected HTTP 403 got 403
+PASS  API-17a  register-borrower gives a new account the borrower role          expected HTTP 200 got 200
+PASS  API-17b  Calling it again changes nothing                                 expected HTTP 200 got 200
+PASS  API-18   A broker cannot turn themselves into a borrower                  expected HTTP 200 got 200
+
+22/22 checks passed
