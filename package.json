@@ -18,7 +18,9 @@
   },
   "homepage": "https://github.com/ConorDwr/al-core-ledger#readme",
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
     "@nomicfoundation/hardhat-toolbox": "^6.1.2",
+    "firebase": "^12.19.0",
     "hardhat": "^2.29.1"
   },
   "dependencies": {

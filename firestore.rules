@@ -84,10 +84,44 @@ service cloud.firestore {
 
     // ---------- messages ----------
     match /messages/{messageId} {
+      // Application participants can read messages.
       allow read: if isParticipant(resource.data.applicationId);
+
+      // Only the borrower or assigned broker can create messages.
       allow create: if signedIn()
+        && request.resource.data.keys().hasAll([
+          'applicationId', 'ownerId', 'senderId',
+          'fromBorrower', 'senderName', 'text', 'sentAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'applicationId', 'ownerId', 'senderId',
+          'fromBorrower', 'senderName', 'text', 'sentAt'
+        ])
+        && request.resource.data.applicationId is string
+        && request.resource.data.ownerId is string
         && request.resource.data.senderId == request.auth.uid
-        && isParticipant(request.resource.data.applicationId);
+        && request.resource.data.senderName is string
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.sentAt == request.time
+        && exists(/databases/$(database)/documents/applications/$(request.resource.data.applicationId))
+        && request.resource.data.ownerId
+          == applicationData(request.resource.data.applicationId).borrowerId
+        && (
+          (
+            isBorrower()
+            && applicationData(request.resource.data.applicationId).borrowerId == request.auth.uid
+            && request.resource.data.fromBorrower == true
+          )
+          ||
+          (
+            isBroker()
+            && applicationData(request.resource.data.applicationId).get('brokerId', null) == request.auth.uid
+            && request.resource.data.fromBorrower == false
+          )
+        );
+
+      // Messages cannot be edited or deleted by clients.
       allow update, delete: if false;
     }
 
