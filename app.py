@@ -11,6 +11,8 @@ Roles (borrower, broker, underwriter) come from the custom claim in that token.
 import os
 from functools import wraps
 
+import stripe
+
 import firebase_admin
 from firebase_admin import auth, credentials, firestore
 from flask import Flask, g, jsonify, request
@@ -254,6 +256,141 @@ def submit_decision(app_id):
         "message": "Decision recorded",
     }), 200
 
+# ------------------------------------------------------------------ Stripe payments
+@app.post("/payments/intent")
+@require_auth(roles=("borrower",))
+def create_payment_intent():
+    """Create a €49 Stripe PaymentIntent for an application owned by the borrower."""
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "Request body must be a JSON object"}), 400
+
+    app_id = body.get("applicationId")
+    if not isinstance(app_id, str) or not app_id.strip():
+        return jsonify({"error": "applicationId is required"}), 400
+
+    secret_key = os.environ.get("STRIPE_SECRET_KEY")
+    if not secret_key:
+        return jsonify({"error": "Payment service is not configured"}), 503
+
+    uid = g.user["uid"]
+    application_ref = db.collection("applications").document(app_id.strip())
+    application_doc = application_ref.get()
+
+    if not application_doc.exists:
+        return jsonify({"error": "Application not found"}), 404
+
+    application = application_doc.to_dict() or {}
+
+    if application.get("borrowerId") != uid:
+        return jsonify({"error": "You cannot pay for this application"}), 403
+
+    payment = application.get("payment") or {}
+    if payment.get("status") == "paid":
+        return jsonify({"error": "This application has already been paid"}), 409
+
+    try:
+        stripe.api_key = secret_key
+
+        intent = stripe.PaymentIntent.create(
+            amount=4900,  # €49.00, enforced by the server
+            currency="eur",
+            automatic_payment_methods={"enabled": True},
+            metadata={
+                "applicationId": app_id.strip(),
+                "borrowerId": uid,
+            },
+            idempotency_key=f"appraisal-{app_id.strip()}-{uid}",
+        )
+
+        application_ref.update({
+            "payment": {
+                "status": "pending",
+                "amount": 4900,
+                "currency": "eur",
+                "paymentIntentId": intent.id,
+            }
+        })
+
+        return jsonify({
+            "clientSecret": intent.client_secret,
+        }), 200
+
+    except stripe.StripeError:
+        app.logger.exception("Stripe payment intent creation failed")
+        return jsonify({"error": "Unable to create payment"}), 502
+    except Exception:
+        app.logger.exception("Payment intent processing failed")
+        return jsonify({"error": "Unable to process payment"}), 500
+
+# ------------------------------------------------------------------ Stripe webhooks
+@app.post("/webhooks/stripe")
+def stripe_webhook():
+    """Handle Stripe payment events and update the matching application."""
+
+    webhook_secret = os.environ.get("STRIPE_WEBHOOK_SECRET")
+    if not webhook_secret:
+        return jsonify({"error": "Webhook is not configured"}), 503
+
+    signature = request.headers.get("Stripe-Signature")
+    if not signature:
+        return jsonify({"error": "Missing Stripe signature"}), 400
+
+    try:
+        event = stripe.Webhook.construct_event(
+            request.get_data(),
+            signature,
+            webhook_secret,
+        )
+    except (ValueError, stripe.SignatureVerificationError):
+        return jsonify({"error": "Invalid webhook"}), 400
+
+    if event["type"] != "payment_intent.succeeded":
+        return jsonify({"received": True}), 200
+
+    intent = event["data"]["object"]
+
+    # Verify the payment details against the server-side fee.
+    if intent.amount != 4900 or intent.currency != "eur":
+        app.logger.warning("Stripe webhook received unexpected payment amount or currency")
+        return jsonify({"error": "Unexpected payment details"}), 400
+
+    metadata = intent.metadata
+    app_id = metadata.applicationId
+    borrower_id = metadata.borrowerId
+
+    if not app_id or not borrower_id:
+        app.logger.warning("Stripe webhook is missing application metadata")
+        return jsonify({"error": "Missing payment metadata"}), 400
+
+    application_ref = db.collection("applications").document(app_id)
+    application_doc = application_ref.get()
+
+    if not application_doc.exists:
+        app.logger.warning("Stripe webhook references an unknown application")
+        return jsonify({"error": "Application not found"}), 404
+
+    application = application_doc.to_dict() or {}
+    payment = application.get("payment") or {}
+
+    # Ensure this is the exact PaymentIntent created for this application.
+    if application.get("borrowerId") != borrower_id:
+        return jsonify({"error": "Borrower mismatch"}), 400
+
+    if payment.get("paymentIntentId") != intent.id:
+        return jsonify({"error": "PaymentIntent mismatch"}), 400
+
+    # Repeated delivery of the same successful event is safe.
+    if payment.get("status") == "paid":
+        return jsonify({"received": True}), 200
+
+    application_ref.update({
+        "payment.status": "paid",
+        "payment.paidAt": firestore.SERVER_TIMESTAMP,
+    })
+
+    return jsonify({"received": True}), 200
 
 # ------------------------------------------------------------------ JSON errors
 @app.errorhandler(404)
