@@ -1,5 +1,5 @@
 Core API test (token verification and role checks)
-Run: 2026-11-14 20:54   API: http://localhost:5000
+Run: 2026-11-26 14:43   API: http://127.0.0.1:5000
 
 PASS  API-1    No token                                                         expected HTTP 401 got 401
 PASS  API-2    Invalid token                                                    expected HTTP 401 got 401

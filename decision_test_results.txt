@@ -1,0 +1,16 @@
+Underwriter decision endpoint test results
+
+PASS  DEC-1    Borrower cannot submit an underwriter decision                     expected HTTP 403 got 403
+PASS  DEC-2    Broker cannot submit an underwriter decision                       expected HTTP 403 got 403
+PASS  DEC-3    Invalid decision outcome is rejected                               expected HTTP 400 got 400
+PASS  DEC-4    Conditional approval without conditions is rejected                expected HTTP 400 got 400
+PASS  DEC-5    Empty conditional approval description is rejected                 expected HTTP 400 got 400
+PASS  DEC-6    Conditions are rejected for outright approval                      expected HTTP 400 got 400
+PASS  DEC-7    Decision is blocked unless status is AI Deliberated                expected HTTP 409 got 409
+PASS  DEC-8    Decision for an unknown application returns 404                    expected HTTP 404 got 404
+PASS  DEC-9    Underwriter can approve an AI Deliberated application              expected HTTP 200 got 200
+PASS  DEC-10   Approval stores outcome, underwriter UID and timestamp             expected HTTP 200 got 200
+PASS  DEC-11   Underwriter can conditionally approve with a description           expected HTTP 200 got 200
+PASS  DEC-12   Underwriter can decline an AI Deliberated application              expected HTTP 200 got 200
+
+12/12 checks passed

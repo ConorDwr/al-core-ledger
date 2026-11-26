@@ -60,6 +60,8 @@ def check(tc, desc, expected, resp, extra=True, note=""):
     outcome = "PASS" if ok else "FAIL"
     line = f"{outcome}  {tc:<8} {desc:<64} expected HTTP {expected} got {status}{' ' + note if note and not ok else ''}"
     print(line)
+    if status == 401:
+        print(f"         API response: {resp.text}")
     results.append((outcome, line))
 
 

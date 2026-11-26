@@ -36,7 +36,7 @@ NUMERIC_FIELDS = [
     "existingDebt", "monthlyDebtRepayments", "deposit", "loanTerm",
 ]
 # Fields only the server may set. Clients that send them get a 400.
-PROTECTED_FIELDS = {"brokerId", "valuation", "aiResult", "decision", "tokenId", "txHash"}
+PROTECTED_FIELDS = {"brokerId", "valuation", "aiResult", "decision", "decisionBy", "decisionAt", "tokenId", "txHash"}
 
 
 # ------------------------------------------------------------------ auth
@@ -178,6 +178,81 @@ def get_application(app_id):
     if not can_read(doc.to_dict()):
         return jsonify({"error": "You cannot access this application"}), 403
     return jsonify(serialise(doc))
+
+
+@app.post("/applications/<app_id>/decision")
+@require_auth(roles=("underwriter",))
+def submit_decision(app_id):
+    """Record an underwriter decision, but only after AI deliberation is complete."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "Request body must be a JSON object"}), 400
+
+    outcome = body.get("outcome")
+    conditions = body.get("conditions")
+
+    status_by_outcome = {
+        "approved": "Underwriter Approved",
+        "conditionally_approved": "Conditionally Approved",
+        "declined": "Declined",
+    }
+
+    if outcome not in status_by_outcome:
+        return jsonify({
+            "error": "Invalid outcome. Choose approved, conditionally_approved or declined"
+        }), 400
+
+    if outcome == "conditionally_approved":
+        if not isinstance(conditions, str) or not conditions.strip():
+            return jsonify({
+                "error": "A non-empty conditions description is required for conditional approval"
+            }), 400
+        conditions = conditions.strip()
+    elif conditions is not None:
+        return jsonify({
+            "error": "Conditions must be null unless the outcome is conditionally_approved"
+        }), 400
+
+    application_ref = db.collection("applications").document(app_id)
+
+    # Use a transaction so two requests cannot both decide the same application.
+    @firestore.transactional
+    def apply_decision(transaction):
+        snapshot = application_ref.get(transaction=transaction)
+
+        if not snapshot.exists:
+            raise LookupError("Application not found")
+
+        application = snapshot.to_dict() or {}
+        if application.get("status") != "AI Deliberated":
+            raise RuntimeError("Application must have status 'AI Deliberated' before a decision")
+
+        transaction.update(application_ref, {
+            "status": status_by_outcome[outcome],
+            "decision": {
+                "outcome": outcome,
+                "conditions": conditions,
+            },
+            "decisionBy": g.user["uid"],
+            "decisionAt": firestore.SERVER_TIMESTAMP,
+        })
+
+    try:
+        apply_decision(db.transaction())
+    except LookupError:
+        return jsonify({"error": "Application not found"}), 404
+    except RuntimeError as exc:
+        return jsonify({"error": str(exc)}), 409
+
+    return jsonify({
+        "id": app_id,
+        "status": status_by_outcome[outcome],
+        "decision": {
+            "outcome": outcome,
+            "conditions": conditions,
+        },
+        "message": "Decision recorded",
+    }), 200
 
 
 # ------------------------------------------------------------------ JSON errors
