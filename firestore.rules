@@ -35,14 +35,85 @@ service cloud.firestore {
       );
     }
 
-    // ---------- users ----------
-    match /users/{userId} {
-      allow read: if signedIn() && (request.auth.uid == userId || isUnderwriter());
-      allow create, update: if signedIn()
-        && request.auth.uid == userId
-        && !('role' in request.resource.data);
-      allow delete: if false;
-    }
+// ---------- users ----------
+match /users/{userId} {
+
+  // Users can read their own profile; underwriters can read all profiles.
+  allow read: if signedIn()
+    && (request.auth.uid == userId || isUnderwriter());
+
+  // Users can create their own profile with approved fields only.
+  allow create: if signedIn()
+    && request.auth.uid == userId
+    && request.resource.data.keys().hasOnly([
+      'fullName',
+      'email',
+      'phone',
+      'dateOfBirth',
+      'address',
+      'consentGiven',
+      'consentAt',
+      'createdAt',
+      'updatedAt'
+    ])
+    && request.resource.data.keys().hasAll([
+      'fullName',
+      'email',
+      'phone',
+      'dateOfBirth',
+      'address',
+      'consentGiven',
+      'consentAt',
+      'createdAt',
+      'updatedAt'
+    ])
+    && request.resource.data.fullName is string
+    && request.resource.data.email is string
+    && request.resource.data.phone is string
+    && request.resource.data.dateOfBirth is string
+    && request.resource.data.address is string
+    && request.resource.data.consentGiven == true
+    && request.resource.data.consentAt == request.time
+    && request.resource.data.createdAt == request.time
+    && request.resource.data.updatedAt == request.time;
+
+  // Users can update their own profile but cannot change consent or creation time.
+  allow update: if signedIn()
+    && request.auth.uid == userId
+    && request.resource.data.keys().hasOnly([
+      'fullName',
+      'email',
+      'phone',
+      'dateOfBirth',
+      'address',
+      'consentGiven',
+      'consentAt',
+      'createdAt',
+      'updatedAt'
+    ])
+    && request.resource.data.keys().hasAll([
+      'fullName',
+      'email',
+      'phone',
+      'dateOfBirth',
+      'address',
+      'consentGiven',
+      'consentAt',
+      'createdAt',
+      'updatedAt'
+    ])
+    && request.resource.data.fullName is string
+    && request.resource.data.email is string
+    && request.resource.data.phone is string
+    && request.resource.data.dateOfBirth is string
+    && request.resource.data.address is string
+    && request.resource.data.consentGiven == resource.data.consentGiven
+    && request.resource.data.consentAt == resource.data.consentAt
+    && request.resource.data.createdAt == resource.data.createdAt
+    && request.resource.data.updatedAt == request.time;
+
+  allow delete: if false;
+}
 
     // ---------- applications ----------
     match /applications/{appId} {
@@ -125,14 +196,126 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // ---------- documents (metadata only, files live in Storage) ----------
-    match /documents/{documentId} {
-      allow read: if isParticipant(resource.data.applicationId);
-      allow create: if signedIn()
+// ---------- documents (metadata only, files live in Storage) ----------
+match /documents/{documentId} {
+
+  // Application participants can read document metadata.
+  allow read: if isParticipant(resource.data.applicationId);
+
+  // Borrowers can create metadata only for their own application.
+  allow create: if isBorrower()
+    && request.resource.data.keys().hasAll([
+      'applicationId', 'ownerId', 'type', 'storagePath', 'uploadedAt'
+    ])
+    && request.resource.data.keys().hasOnly([
+      'applicationId', 'ownerId', 'type', 'storagePath', 'uploadedAt'
+    ])
+    && request.resource.data.applicationId is string
+    && request.resource.data.ownerId == request.auth.uid
+    && applicationData(request.resource.data.applicationId).borrowerId
+      == request.auth.uid
+    && request.resource.data.type in [
+      'photo_id',
+      'payslips',
+      'bank_statements',
+      'property_documents'
+    ]
+    && request.resource.data.storagePath is string
+    && request.resource.data.storagePath.matches(
+      'documents/' + request.auth.uid + '/'
+      + request.resource.data.applicationId + '/.+'
+    )
+    && request.resource.data.uploadedAt == request.time;
+
+  // Borrowers can delete their own metadata.
+  allow delete: if isBorrower()
+    && resource.data.ownerId == request.auth.uid;
+
+  // Metadata cannot be edited.
+  allow update: if false;
+}
+
+    // ---------- supportTickets ----------
+    match /supportTickets/{ticketId} {
+
+      // Borrowers can read their own tickets.
+      // Underwriters can read all support tickets.
+      allow read: if signedIn()
+        && (
+          resource.data.ownerId == request.auth.uid
+          || isUnderwriter()
+        );
+
+      // Borrowers can submit their own support tickets.
+      allow create: if isBorrower()
+        && request.resource.data.keys().hasAll([
+          'ownerId',
+          'reference',
+          'topic',
+          'subject',
+          'message',
+          'replyEmail',
+          'status',
+          'createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'ownerId',
+          'reference',
+          'topic',
+          'subject',
+          'message',
+          'replyEmail',
+          'status',
+          'createdAt'
+        ])
         && request.resource.data.ownerId == request.auth.uid
-        && isParticipant(request.resource.data.applicationId);
-      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
-      allow update: if false;
+        && request.resource.data.reference is string
+        && request.resource.data.topic is string
+        && request.resource.data.subject is string
+        && request.resource.data.subject.size() > 0
+        && request.resource.data.message is string
+        && request.resource.data.message.size() > 0
+        && request.resource.data.replyEmail is string
+        && request.resource.data.status == 'Open'
+        && request.resource.data.createdAt == request.time;
+
+      // Tickets cannot be edited or deleted by clients.
+      allow update, delete: if false;
+    }
+
+    // ---------- reviews ----------
+    match /reviews/{reviewId} {
+
+      // Borrowers can read their own reviews; underwriters can read all.
+      allow read: if signedIn()
+        && (
+          resource.data.ownerId == request.auth.uid
+          || isUnderwriter()
+        );
+
+      // Borrowers can submit their own reviews.
+      allow create: if isBorrower()
+        && request.resource.data.keys().hasAll([
+          'ownerId',
+          'stars',
+          'comment',
+          'createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'ownerId',
+          'stars',
+          'comment',
+          'createdAt'
+        ])
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.stars is int
+        && request.resource.data.stars >= 1
+        && request.resource.data.stars <= 5
+        && request.resource.data.comment is string
+        && request.resource.data.createdAt == request.time;
+
+      // Reviews cannot be edited or deleted by clients.
+      allow update, delete: if false;
     }
 
     // ---------- auditRecords (written by the Core API only) ----------
