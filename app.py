@@ -18,6 +18,7 @@ import firebase_admin
 from firebase_admin import auth, credentials, firestore
 from flask import Flask, g, jsonify, request
 from flask_cors import CORS
+from blockchain_routes import register_blockchain_routes
 
 CRED_PATH = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "serviceAccountKey.json")
 firebase_admin.initialize_app(credentials.Certificate(CRED_PATH))
@@ -82,7 +83,11 @@ OPTIONAL_BOOLEAN_FIELDS = [
 ]
 
 # Fields only the server may set. Clients that send them get a 400.
-PROTECTED_FIELDS = {"brokerId", "valuation", "aiResult", "decision", "decisionBy", "decisionAt", "tokenId", "txHash"}
+PROTECTED_FIELDS = {
+    "brokerId", "valuation", "aiResult", "decision", "decisionBy",
+    "decisionAt", "tokenId", "txHash", "settlement", "auditBundle",
+    "auditHash", "auditRecordedAt"
+}
 
 
 # ------------------------------------------------------------------ auth
@@ -137,6 +142,8 @@ def can_read(application):
 
 def is_number(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+register_blockchain_routes(app, db, require_auth, can_read)
 
 
 # ------------------------------------------------------------------ routes
