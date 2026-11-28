@@ -27,18 +27,29 @@ BROKER_B = "broker@test.com"
 # ref, applicant, broker, county, area, type, beds, baths, size m2, ber, asking, value,
 # loan, deposit, income, existing debt, monthly debt, term (years), first-time buyer, status, valuation, days ago
 SAMPLES = [
-    ("AL-1042", "Sarah Murphy", BROKER_A, "Cork", "Ballincollig", "Semi-detached House", 3, 2, 105, "C2",
-     395000, 385000, 316000, 79000, 92000, 6000, 250, 30, True, "AI Deliberated", 372000, 9),
-    ("AL-1043", "John Walsh", BROKER_A, "Cork", "Douglas", "Detached House", 4, 3, 160, "B3",
-     585000, 585000, 468000, 117000, 140000, 12000, 400, 30, False, "Applied", None, 6),
-    ("AL-1044", "Aoife Kelly", BROKER_A, "Limerick", "Castletroy", "Apartment", 2, 1, 68, "B2",
-     245000, 245000, 220500, 24500, 62000, 0, 0, 35, True, "Underwriter Approved", 238000, 21),
-    ("AL-1045", "Liam Byrne", BROKER_B, "Waterford", "Tramore", "Terraced House", 3, 2, 95, "D1",
-     265000, 265000, 212000, 53000, 70000, 4500, 180, 30, False, "Applied", None, 3),
-    ("AL-1046", "Emma O'Brien", BROKER_A, "Cork", "Carrigaline", "Semi-detached House", 3, 2, 110, "C1",
-     365000, 365000, 292000, 73000, 98000, 0, 0, 30, True, "Funded", 358000, 45),
-    ("AL-1047", "Declan Ryan", BROKER_B, "Galway", "Salthill", "Apartment", 2, 2, 74, "C3",
-     310000, 310000, 248000, 62000, 78000, 3000, 120, 30, False, "Closed", 305000, 90),
+    ("AL-1042", "Sarah Murphy", BROKER_A, "Cork", "Ballincollig", "Semi-D",
+     3, 2, 105, "C2", 395000, 395000, 316000, 79000, 92000, 6000, 250,
+     30, True, "AI Deliberated", 372000, 9),
+
+    ("AL-1043", "John Walsh", BROKER_A, "Cork", "Douglas", "Detached",
+     4, 3, 160, "B3", 585000, 585000, 468000, 117000, 140000, 12000, 400,
+     30, False, "Applied", None, 6),
+
+    ("AL-1044", "Aoife Kelly", BROKER_A, "Limerick", "Castletroy", "Apartment",
+     2, 1, 68, "B2", 245000, 245000, 220500, 24500, 62000, 0, 0,
+     35, True, "Underwriter Approved", 238000, 21),
+
+    ("AL-1045", "Liam Byrne", BROKER_B, "Waterford", "Tramore", "Terrace",
+     3, 2, 95, "D1", 265000, 265000, 212000, 53000, 70000, 4500, 180,
+     30, False, "Applied", None, 3),
+
+    ("AL-1046", "Emma O'Brien", BROKER_A, "Cork", "Carrigaline", "Semi-D",
+     3, 2, 110, "C1", 365000, 365000, 292000, 73000, 98000, 0, 0,
+     30, True, "Funded", 358000, 45),
+
+    ("AL-1047", "Declan Ryan", BROKER_B, "Galway", "Salthill", "Apartment",
+     2, 2, 74, "C3", 310000, 310000, 248000, 62000, 78000, 3000, 120,
+     30, False, "Closed", 305000, 90),
 ]
 
 
@@ -87,26 +98,42 @@ def main():
             "applicantName": name,
             "referenceNumber": ref,
             "status": status,
-            "firstTimeBuyer": ftb,
-            "county": county,
-            "area": area,
-            "propertyAddress": f"{area}, Co. {county}",
-            "propertyType": ptype,
-            "bedrooms": beds,
-            "bathrooms": baths,
-            "propertySize": size,
-            "berRating": ber,
-            "askingPrice": asking,
-            "propertyValue": value,
-            "loanAmount": loan,
+
+            # Ben's AI Engine field names
+            "gross_annual_income": income,
+            "existing_monthly_debts": monthly,
             "deposit": deposit,
-            "grossIncome": income,
-            "existingDebt": debt,
-            "monthlyDebtRepayments": monthly,
-            "loanTerm": term,
+            "property_value": value,
+            "requested_loan_amount": loan,
+            "interest_rate": 4.0,
+            "term_years": term,
+            "first_time_buyer": ftb,
+
+            "Property Type": ptype,
+            "County": county,
+            "BER Rating": ber,
+            "Number of Bedrooms": beds,
+            "Number of Bathrooms": baths,
+            "Floor Area (m2)": size,
+            "Area_grouped": {
+                "Ballincollig": "ballincollig-cork",
+                "Douglas": "douglas-cork",
+            }.get(area, "Other"),
+            "asking_price": asking,
+
+            # AL-Core fields
+            "propertyAddress": f"{area}, Co. {county}",
             "createdAt": now - datetime.timedelta(days=days_ago),
             "sampleData": True,
         }
+
+        # Deliberately incomplete records for AL-Web validation demos
+        if ref == "AL-1045":
+            doc.pop("Area_grouped")
+
+        if ref == "AL-1047":
+            doc.pop("BER Rating")
+
         # Placeholder values the Core API will own later (shapes still to be agreed)
         if valuation is not None:
             doc["valuation"] = valuation

@@ -30,10 +30,20 @@ OTHER_BORROWER = "someone-else-uid"
 OTHER_BROKER = "someone-else-broker"
 
 PAYLOAD = {
-    "loanAmount": 300000, "propertyValue": 400000, "propertyAddress": "1 Test Road, Cork",
-    "propertyType": "Semi-detached House", "propertySize": 100, "berRating": "C2",
-    "askingPrice": 400000, "grossIncome": 90000, "existingDebt": 0,
-    "monthlyDebtRepayments": 0, "deposit": 100000, "loanTerm": 30, "county": "Cork",
+    "gross_annual_income": 90000,
+    "existing_monthly_debts": 0,
+    "deposit": 100000,
+    "property_value": 400000,
+    "requested_loan_amount": 300000,
+    "propertyAddress": "1 Test Road, Cork",
+    "Property Type": "Semi-D",
+    "County": "Cork",
+    "BER Rating": "C2",
+    "Number of Bedrooms": 3,
+    "Number of Bathrooms": 2,
+    "Floor Area (m2)": 100,
+    "Area_grouped": "ballincollig-cork",
+    "asking_price": 400000,
 }
 
 results = []
@@ -87,9 +97,9 @@ def main():
     temp_uid = None
     try:
         db.collection("applications").document("api_test_assigned").set(
-            {"borrowerId": OTHER_BORROWER, "brokerId": uids["broker"], "status": "Applied", "loanAmount": 1})
+            {"borrowerId": OTHER_BORROWER, "brokerId": uids["broker"], "status": "Applied", "requested_loan_amount": 1})
         db.collection("applications").document("api_test_other").set(
-            {"borrowerId": OTHER_BORROWER, "brokerId": OTHER_BROKER, "status": "Applied", "loanAmount": 1})
+            {"borrowerId": OTHER_BORROWER, "brokerId": OTHER_BROKER, "status": "Applied", "requested_loan_amount": 1})
 
         # --- tokens
         check("API-1", "No token", 401, call("GET", "/applications"))
@@ -106,10 +116,10 @@ def main():
             check("API-4b", "Server sets borrowerId to the caller and status to Applied", 200,
                   200, doc.get("borrowerId") == uids["borrower"] and doc.get("status") == "Applied",
                   note=f"(borrowerId={doc.get('borrowerId')}, status={doc.get('status')})")
-        missing = {k: v for k, v in PAYLOAD.items() if k != "loanAmount"}
+        missing = {k: v for k, v in PAYLOAD.items() if k != "requested_loan_amount"}
         check("API-5", "Missing required field", 400, call("POST", "/applications", b, json=missing))
         check("API-6", "Client sends a server-owned field (txHash)", 400, call("POST", "/applications", b, json={**PAYLOAD, "txHash": "0x1"}))
-        check("API-7", "Number sent as text", 400, call("POST", "/applications", b, json={**PAYLOAD, "loanAmount": "abc"}))
+        check("API-7", "Number sent as text", 400, call("POST", "/applications", b, json={**PAYLOAD, "gross_annual_income": "abc"}))
         check("API-8", "Broker cannot create applications", 403, call("POST", "/applications", br, json=PAYLOAD))
         check("API-9", "Underwriter cannot create applications", 403, call("POST", "/applications", u, json=PAYLOAD))
 

@@ -12,6 +12,7 @@ import os
 from functools import wraps
 
 import stripe
+import requests
 
 import firebase_admin
 from firebase_admin import auth, credentials, firestore
@@ -22,21 +23,64 @@ CRED_PATH = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "serviceAccountKey.
 firebase_admin.initialize_app(credentials.Certificate(CRED_PATH))
 db = firestore.client()
 
+# AL-AI Engine configuration
+AI_ENGINE_URL = os.environ.get("AI_ENGINE_URL", "").rstrip("/")
+AI_ENGINE_TIMEOUT = 150
+
 app = Flask(__name__)
 CORS(app)
 
 ALL_ROLES = ("borrower", "broker", "underwriter")
 
-# Fields every new application must contain (the schema agreed with AL-Web).
+# Required application fields, following the AL-AI Engine schema.
 REQUIRED_FIELDS = [
-    "loanAmount", "propertyValue", "propertyAddress", "propertyType", "propertySize",
-    "berRating", "askingPrice", "grossIncome", "existingDebt", "monthlyDebtRepayments",
-    "deposit", "loanTerm",
+    "gross_annual_income",
+    "existing_monthly_debts",
+    "deposit",
+    "property_value",
+    "requested_loan_amount",
+    "propertyAddress",
+    "Property Type",
+    "County",
+    "BER Rating",
+    "Number of Bedrooms",
+    "Number of Bathrooms",
+    "Floor Area (m2)",
+    "Area_grouped",
+    "asking_price",
 ]
+
+# Fields that must contain numeric values.
 NUMERIC_FIELDS = [
-    "loanAmount", "propertyValue", "propertySize", "askingPrice", "grossIncome",
-    "existingDebt", "monthlyDebtRepayments", "deposit", "loanTerm",
+    "gross_annual_income",
+    "existing_monthly_debts",
+    "deposit",
+    "property_value",
+    "requested_loan_amount",
+    "Number of Bedrooms",
+    "Number of Bathrooms",
+    "Floor Area (m2)",
+    "asking_price",
 ]
+
+# Fields that must contain text values.
+STRING_FIELDS = [
+    "propertyAddress",
+    "Property Type",
+    "County",
+    "BER Rating",
+    "Area_grouped",
+]
+
+OPTIONAL_NUMERIC_FIELDS = [
+    "interest_rate",
+    "term_years",
+]
+
+OPTIONAL_BOOLEAN_FIELDS = [
+    "first_time_buyer",
+]
+
 # Fields only the server may set. Clients that send them get a 400.
 PROTECTED_FIELDS = {"brokerId", "valuation", "aiResult", "decision", "decisionBy", "decisionAt", "tokenId", "txHash"}
 
@@ -141,8 +185,58 @@ def create_application():
     if not_numbers:
         return jsonify({"error": "These fields must be numbers: " + ", ".join(not_numbers)}), 400
 
+    invalid_optional_numbers = [
+        f for f in OPTIONAL_NUMERIC_FIELDS
+        if f in body and not is_number(body[f])
+    ]
+    if invalid_optional_numbers:
+        return jsonify({
+            "error": "These optional fields must be numbers: "
+            + ", ".join(invalid_optional_numbers)
+        }), 400
+
+    invalid_optional_booleans = [
+        f for f in OPTIONAL_BOOLEAN_FIELDS
+        if f in body and not isinstance(body[f], bool)
+    ]
+    if invalid_optional_booleans:
+        return jsonify({
+            "error": "These optional fields must be true or false: "
+            + ", ".join(invalid_optional_booleans)
+        }), 400
+
+    not_strings = [
+        f for f in STRING_FIELDS
+        if not isinstance(body[f], str) or not body[f].strip()
+    ]
+    if not_strings:
+        return jsonify({
+            "error": "These fields must be non-empty strings: " + ", ".join(not_strings)
+        }), 400
+
+    property_value = body["property_value"]
+    asking_price = body["asking_price"]
+    deposit = body["deposit"]
+    loan_amount = body["requested_loan_amount"]
+
+    if property_value <= 0:
+        return jsonify({"error": "property_value must be greater than zero"}), 400
+
+    if abs(property_value - asking_price) / property_value > 0.02:
+        return jsonify({
+            "error": "property_value and asking_price must be within 2% of each other"
+        }), 400
+
+    if abs((deposit + loan_amount) - property_value) / property_value > 0.02:
+        return jsonify({
+            "error": "deposit and requested_loan_amount must total within 2% of property_value"
+        }), 400
+
     uid = g.user["uid"]
     application = dict(body)
+    application.setdefault("interest_rate", 4.0)
+    application.setdefault("term_years", 30)
+    application.setdefault("first_time_buyer", False)
     # The server decides who owns the application and where it starts, not the client.
     application["borrowerId"] = uid
     application["status"] = "Applied"
@@ -391,6 +485,179 @@ def stripe_webhook():
     })
 
     return jsonify({"received": True}), 200
+
+# ------------------------------------------------------------------ AI deliberation
+@app.post("/applications/<app_id>/deliberate")
+@require_auth(roles=("underwriter",))
+def deliberate_application(app_id):
+    """Send an application to the AL-AI Engine for committee deliberation."""
+
+    application_ref = db.collection("applications").document(app_id)
+
+    # Reserve the application transactionally to prevent duplicate requests.
+    transaction = db.transaction()
+
+    @firestore.transactional
+    def reserve_application(transaction):
+        snapshot = application_ref.get(transaction=transaction)
+
+        if not snapshot.exists:
+            return "not_found"
+
+        application = snapshot.to_dict() or {}
+
+        if not can_read(application):
+            return "forbidden"
+
+        if application.get("status") not in (
+            "Applied",
+            "AI Deliberation Failed",
+        ):
+            return "already_processed"
+
+        if application.get("aiResult"):
+            return "already_processed"
+
+        transaction.update(application_ref, {
+            "status": "AI Deliberating",
+            "aiDeliberationStartedAt": firestore.SERVER_TIMESTAMP,
+        })
+
+        return "reserved"
+
+    reservation = reserve_application(transaction)
+
+    if reservation == "not_found":
+        return jsonify({"error": "Application not found"}), 404
+
+    if reservation == "forbidden":
+        return jsonify({"error": "You cannot access this application"}), 403
+
+    if reservation == "already_processed":
+        return jsonify({
+            "error": "Application cannot be deliberated in its current state"
+        }), 409
+
+    if not AI_ENGINE_URL:
+        application_ref.update({
+            "status": "AI Deliberation Failed",
+            "aiDeliberationError": "AI Engine is not configured",
+        })
+        return jsonify({"error": "AI Engine is not configured"}), 503
+
+    # Retrieve the application data reserved above.
+    application = application_ref.get().to_dict() or {}
+
+    required_ai_fields = [
+        "gross_annual_income",
+        "existing_monthly_debts",
+        "deposit",
+        "property_value",
+        "requested_loan_amount",
+        "Property Type",
+        "County",
+        "BER Rating",
+        "Number of Bedrooms",
+        "Number of Bathrooms",
+        "Floor Area (m2)",
+        "Area_grouped",
+        "asking_price",
+    ]
+
+    missing_fields = [
+        field for field in required_ai_fields
+        if field not in application or application[field] is None
+    ]
+
+    if missing_fields:
+        application_ref.update({
+            "status": "AI Deliberation Failed",
+            "aiDeliberationError": "Missing required AI fields",
+        })
+        return jsonify({
+            "error": "Application is missing required AI fields",
+            "missingFields": missing_fields,
+        }), 400
+
+    # Use Ben's exact AI Engine field names.
+    payload = {
+        field: application[field]
+        for field in required_ai_fields
+    }
+
+    # Include optional AI fields, using Ben's documented defaults.
+    payload["interest_rate"] = application.get("interest_rate", 4.0)
+    payload["term_years"] = application.get("term_years", 30)
+    payload["first_time_buyer"] = application.get(
+        "first_time_buyer", False
+    )
+
+    try:
+        response = requests.post(
+            f"{AI_ENGINE_URL}/committee",
+            json=payload,
+            timeout=AI_ENGINE_TIMEOUT,
+        )
+
+        if response.status_code != 200:
+            app.logger.error(
+                "AI Engine returned HTTP %s for application %s",
+                response.status_code,
+                app_id,
+            )
+            application_ref.update({
+                "status": "AI Deliberation Failed",
+                "aiDeliberationError": "AI Engine request failed",
+            })
+            return jsonify({
+                "error": "AI Engine could not complete deliberation",
+                "aiEngineStatus": response.status_code,
+            }), 502
+
+        ai_result = response.json()
+
+        if not isinstance(ai_result, dict):
+            raise ValueError("AI Engine returned an invalid response")
+
+    except requests.exceptions.Timeout:
+        app.logger.exception("AI Engine timed out for application %s", app_id)
+        application_ref.update({
+            "status": "AI Deliberation Failed",
+            "aiDeliberationError": "AI Engine request timed out",
+        })
+        return jsonify({"error": "AI Engine request timed out"}), 504
+
+    except requests.exceptions.RequestException:
+        app.logger.exception("AI Engine request failed for %s", app_id)
+        application_ref.update({
+            "status": "AI Deliberation Failed",
+            "aiDeliberationError": "Could not contact AI Engine",
+        })
+        return jsonify({"error": "Could not contact AI Engine"}), 502
+
+    except (ValueError, requests.exceptions.JSONDecodeError):
+        app.logger.exception("Invalid AI Engine response for %s", app_id)
+        application_ref.update({
+            "status": "AI Deliberation Failed",
+            "aiDeliberationError": "Invalid AI Engine response",
+        })
+        return jsonify({"error": "AI Engine returned an invalid response"}), 502
+
+    # Save the complete AI result. Do not rerun the committee once saved.
+    update_data = {
+        "aiResult": ai_result,
+        "valuation": ai_result.get("valuation"),
+        "aiDeliberatedAt": firestore.SERVER_TIMESTAMP,
+        "status": "AI Deliberated",
+    }
+
+    application_ref.update(update_data)
+
+    return jsonify({
+        "id": app_id,
+        "status": "AI Deliberated",
+        "aiResult": ai_result,
+    }), 200
 
 # ------------------------------------------------------------------ JSON errors
 @app.errorhandler(404)

@@ -108,7 +108,7 @@ def main():
                 "borrowerId": "decision-test-borrower",
                 "brokerId": uids["broker"],
                 "status": "AI Deliberated",
-                "loanAmount": 100000,
+                "requested_loan_amount": 100000,
             })
 
         wrong_status_ref = db.collection("applications").document(
