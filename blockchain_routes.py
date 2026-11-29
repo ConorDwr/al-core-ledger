@@ -54,10 +54,10 @@ def register_blockchain_routes(app, db, require_auth, can_read):
         loan_address = Web3.to_checksum_address(loan_address)
         audit_address = Web3.to_checksum_address(audit_address)
         root = Path(__file__).resolve().parent
-        loan_artifact = root / "artifacts" / "contracts" / "LoanNote.sol" / "LoanNote.json"
-        audit_artifact = root / "artifacts" / "contracts" / "AuditRegistry.sol" / "AuditRegistry.json"
+        loan_artifact = root / "contract_abis" / "LoanNote.json"
+        audit_artifact = root / "contract_abis" / "AuditRegistry.json"
         if not loan_artifact.is_file() or not audit_artifact.is_file():
-            raise RuntimeError("Contract artifacts are missing; compile the Hardhat contracts first")
+            raise RuntimeError("Contract ABI files are missing; check the contract_abis folder")
         with loan_artifact.open(encoding="utf-8") as f:
             loan_abi = json.load(f)["abi"]
         with audit_artifact.open(encoding="utf-8") as f:
@@ -339,3 +339,4 @@ def register_blockchain_routes(app, db, require_auth, can_read):
             return jsonify({"error": "Unable to verify audit record", "details": str(exc)}), 502
 
     app.register_blueprint(bp)
+
