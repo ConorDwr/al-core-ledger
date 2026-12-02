@@ -38,10 +38,10 @@ contract AuditRegistry is AccessControl {
         require(hash != bytes32(0), "Hash required");
         require(_records[applicationId].timestamp == 0, "Already recorded");
 
-        uint64 recordedAt = uint64(block.timestamp);
-        _records[applicationId] = AuditRecord(hash, recordedAt, msg.sender);
+        uint64 recorded_at = uint64(block.timestamp);
+        _records[applicationId] = AuditRecord(hash, recorded_at, msg.sender);
 
-        emit AuditRecorded(applicationId, hash, msg.sender, recordedAt);
+        emit AuditRecorded(applicationId, hash, msg.sender, recorded_at);
     }
 
     /// @notice Read the stored record for an application.

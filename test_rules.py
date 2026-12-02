@@ -37,6 +37,26 @@ ACCOUNTS = {
 OTHER_BORROWER_UID = "someone-else-uid"
 OTHER_BROKER_UID = "someone-else-broker"
 
+VALID_APPLICATION = {
+    "applicant_name": "Rules Test Borrower",
+    "gross_annual_income": 90000,
+    "existing_debt": 0,
+    "existing_monthly_debts": 0,
+    "deposit": 100000,
+    "property_address": "1 Rules Test Road, Cork",
+    "area": "Ballincollig",
+    "county": "Cork",
+    "property_type": "Semi-D",
+    "property_size": 100,
+    "ber_rating": "C2",
+    "number_of_bedrooms": 3,
+    "number_of_bathrooms": 2,
+    "area_grouped": "ballincollig-cork",
+    "asking_price": 400000,
+    "property_value": 400000,
+    "requested_loan_amount": 300000,
+}
+
 with open(CRED_PATH) as f:
     PROJECT_ID = json.load(f)["project_id"]
 BASE = f"https://firestore.googleapis.com/v1/projects/{PROJECT_ID}/databases/(default)/documents"
@@ -115,7 +135,7 @@ def run_query(token, uid=None):
     query = {"from": [{"collectionId": "applications"}]}
     if uid:
         query["where"] = {
-            "fieldFilter": {"field": {"fieldPath": "borrowerId"}, "op": "EQUAL", "value": {"stringValue": uid}}
+            "fieldFilter": {"field": {"fieldPath": "borrower_id"}, "op": "EQUAL", "value": {"stringValue": uid}}
         }
     return call("POST", ":runQuery", token, json={"structuredQuery": query})
 
@@ -153,18 +173,23 @@ def main():
     try:
         # Seed test data (Admin SDK bypasses the rules)
         apps = db.collection("applications")
-        apps.document("rules_test_own").set(
-            {"borrowerId": b_uid, "brokerId": br_uid, "status": "Applied", "loanAmount": 300000})
-        apps.document("rules_test_other").set(
-            {"borrowerId": OTHER_BORROWER_UID, "brokerId": OTHER_BROKER_UID, "status": "Applied", "loanAmount": 250000})
-        apps.document("rules_test_draft").set(
-            {"borrowerId": b_uid, "status": "Draft", "loanAmount": 200000})
+        apps.document("rules_test_own").set({
+            **VALID_APPLICATION, "borrower_id": b_uid,
+            "broker_id": br_uid, "status": "Applied",
+        })
+        apps.document("rules_test_other").set({
+            **VALID_APPLICATION, "borrower_id": OTHER_BORROWER_UID,
+            "broker_id": OTHER_BROKER_UID, "status": "Applied",
+        })
+        apps.document("rules_test_draft").set({
+            **VALID_APPLICATION, "borrower_id": b_uid, "status": "Draft",
+        })
 
         # TC4.1 / 4.2 borrower reads
         check("TC4.1", "Borrower reads their own application", True, get_doc("applications/rules_test_own", b))
         check("TC4.2", "Borrower reads another borrower's application", False, get_doc("applications/rules_test_other", b))
         check("TC4.2b", "Borrower runs an unfiltered query on all applications", False, run_query(b))
-        check("TC4.2c", "Borrower queries applications where borrowerId == own uid", True, run_query(b, b_uid))
+        check("TC4.2c", "Borrower queries applications where borrower_id == own uid", True, run_query(b, b_uid))
 
         # TC4.3 broker reads
         check("TC4.3a", "Broker reads an application assigned to them", True, get_doc("applications/rules_test_own", br))
@@ -177,33 +202,32 @@ def main():
         # TC4.5 write restrictions
         check("TC4.5a", "Borrower creates an application with status 'Funded'", False,
               create_doc("applications", "rules_test_funded",
-                         {"borrowerId": b_uid, "status": "Funded", "loanAmount": 1}, b), write=True)
-        check("TC4.5b", "Borrower creates an application containing txHash", False,
+                         {"borrower_id": b_uid, "status": "Funded", "requested_loan_amount": 1}, b), write=True)
+        check("TC4.5b", "Borrower creates an application containing tx_hash", False,
               create_doc("applications", "rules_test_tx",
-                         {"borrowerId": b_uid, "status": "Draft", "txHash": "0xabc"}, b), write=True)
+                         {"borrower_id": b_uid, "status": "Draft", "tx_hash": "0xabc"}, b), write=True)
         check("TC4.5c", "Borrower creates a valid Draft application for themselves", True,
               create_doc("applications", "rules_test_created",
-                         {"borrowerId": b_uid, "status": "Draft", "loanAmount": 100000}, b), write=True)
-        check("TC4.5d", "Borrower updates loanAmount on their own Draft", True,
-              update_doc("applications/rules_test_draft", {"loanAmount": 210000}, b), write=True)
-        check("TC4.5e", "Borrower sets txHash on their own Draft", False,
-              update_doc("applications/rules_test_draft", {"txHash": "0xabc"}, b), write=True)
+                         {**VALID_APPLICATION, "borrower_id": b_uid, "status": "Draft"}, b), write=True)
+        check("TC4.5d", "Borrower updates requested_loan_amount on their own Draft", True,
+              update_doc("applications/rules_test_draft", {"requested_loan_amount": 210000}, b), write=True)
+        check("TC4.5e", "Borrower sets tx_hash on their own Draft", False,
+              update_doc("applications/rules_test_draft", {"tx_hash": "0xabc"}, b), write=True)
         check("TC4.5f", "Borrower edits their own application once it is 'Applied'", False,
-              update_doc("applications/rules_test_own", {"loanAmount": 1}, b), write=True)
+              update_doc("applications/rules_test_own", {"requested_loan_amount": 1}, b), write=True)
         check("TC4.5g", "Broker creates an application", False,
               create_doc("applications", "rules_test_broker",
-                         {"borrowerId": br_uid, "status": "Draft", "loanAmount": 1}, br), write=True)
+                         {"borrower_id": br_uid, "status": "Draft", "requested_loan_amount": 1}, br), write=True)
 
         # TC4.6 unauthenticated
         check("TC4.6a", "Unauthenticated user reads an application", False, get_doc("applications/rules_test_own", None))
         check("TC4.6b", "Unauthenticated user creates an application", False,
-              create_doc("applications", "rules_test_anon", {"borrowerId": "x", "status": "Draft"}, None), write=True)
+              create_doc("applications", "rules_test_anon", {"borrower_id": "x", "status": "Draft"}, None), write=True)
 
         # TC4.7 users collection
-        check("TC4.7a", "Borrower writes own profile with a 'role' field", False,
-              update_doc(f"users/{b_uid}", {"name": "Test Borrower", "role": "underwriter"}, b), write=True)
-        check("TC4.7b", "Borrower writes own profile without a 'role' field", True,
-              update_doc(f"users/{b_uid}", {"name": "Test Borrower"}, b), write=True)
+        check("TC4.7a", "Borrower cannot add a role field to their profile", False,
+              update_doc(f"users/{b_uid}", {"full_name": "Test Borrower", "role": "underwriter"}, b), write=True)
+        check("TC4.7b", "Borrower reads their own profile", True, get_doc(f"users/{b_uid}", b))
         check("TC4.7c", "Borrower reads another user's profile", False, get_doc(f"users/{uids['underwriter']}", b))
 
         # TC4.8 audit records

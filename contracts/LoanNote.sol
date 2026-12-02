@@ -26,7 +26,7 @@ contract LoanNote is ERC721, AccessControl {
         LoanState state;
     }
 
-    uint256 private _nextTokenId = 1;
+    uint256 private _next_token_id = 1;
     mapping(uint256 => Loan) private _loans;
 
     event LoanMinted(
@@ -57,7 +57,7 @@ contract LoanNote is ERC721, AccessControl {
         require(aprBps > 0 && aprBps <= 10000, "APR must be between 1 and 10000 bps");
         require(termMonths > 0, "Term must be greater than 0");
 
-        tokenId = _nextTokenId++;
+        tokenId = _next_token_id++;
         _loans[tokenId] = Loan(principalCents, aprBps, termMonths, borrowerId, LoanState.Approved);
         _mint(to, tokenId);
 

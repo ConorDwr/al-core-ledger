@@ -2,21 +2,18 @@
 Audits the applications and users collections in Firestore.
 
 Checks every application for:
-  - a borrowerId that is a real Firebase Auth UID
+  - a borrower_id that is a real Firebase Auth UID
   - a matching users/{uid} profile document
   - a valid status
-  - the fields AL-Web needs, with numbers stored as numbers
+  - the canonical snake_case application fields, with numbers stored as numbers
 
 Checks every users document for the agreed profile fields.
 
 Run (read-only):
     python audit_data.py
 
-Remove applications whose borrowerId is empty or not a real Auth user
-(for example the old test123 test data). Asks for confirmation first:
-    python audit_data.py --delete-bad
+This script is read-only and never modifies Firestore.
 """
-import argparse
 import os
 
 import firebase_admin
@@ -24,21 +21,26 @@ from firebase_admin import auth, credentials, firestore
 
 CRED_PATH = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "serviceAccountKey.json")
 
-STATUSES = ["Applied", "AI Deliberated", "Underwriter Approved", "Funded", "Closed"]
+STATUSES = ["Applied", "AI Deliberating", "AI Deliberated", "AI Deliberation Failed", "Underwriter Approved", "Conditionally Approved", "Declined", "Funded", "Closed"]
 ALLOWED_STATUSES = STATUSES + ["Draft"]
 
 APP_FIELDS = [
-    "borrowerId", "createdAt", "status", "loanAmount", "propertyValue", "propertyAddress",
-    "propertyType", "propertySize", "berRating", "askingPrice", "grossIncome",
-    "existingDebt", "monthlyDebtRepayments", "deposit", "loanTerm",
+    "borrower_id", "created_at", "status", "applicant_name",
+    "requested_loan_amount", "interest_rate", "term_years", "property_value",
+    "property_address", "area", "property_type", "county", "property_size",
+    "ber_rating", "number_of_bedrooms", "number_of_bathrooms", "area_grouped",
+    "asking_price", "gross_annual_income", "existing_debt",
+    "existing_monthly_debts", "deposit", "first_time_buyer",
 ]
 NUMERIC_FIELDS = [
-    "loanAmount", "propertyValue", "propertySize", "askingPrice", "grossIncome",
-    "existingDebt", "monthlyDebtRepayments", "deposit", "loanTerm",
+    "requested_loan_amount", "property_value", "property_size", "asking_price",
+    "gross_annual_income", "existing_debt", "existing_monthly_debts",
+    "deposit", "interest_rate", "term_years", "number_of_bedrooms",
+    "number_of_bathrooms",
 ]
 USER_FIELDS = [
-    "fullName", "email", "phone", "address", "dateOfBirth", "createdAt",
-    "updatedAt", "consentGiven", "consentAt",
+    "full_name", "email", "phone", "address", "date_of_birth", "created_at",
+    "updated_at", "consent_given", "consent_at",
 ]
 
 _auth_cache = {}
@@ -61,11 +63,7 @@ def is_number(v):
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--delete-bad", action="store_true",
-                        help="delete applications with an empty or non-existent borrowerId")
-    args = parser.parse_args()
-
+    # Read-only audit: production Firestore records are never changed.
     firebase_admin.initialize_app(credentials.Certificate(CRED_PATH))
     db = firestore.client()
 
@@ -74,20 +72,17 @@ def main():
 
     print(f"Found {len(apps)} applications and {len(users)} user profiles.\n")
 
-    bad_ids = []
     issue_count = 0
     print("APPLICATIONS")
     for doc in apps:
         d = doc.to_dict() or {}
         problems = []
-        uid = d.get("borrowerId")
+        uid = d.get("borrower_id")
 
         if not isinstance(uid, str) or not uid.strip():
-            problems.append("borrowerId is missing or empty")
-            bad_ids.append(doc.id)
+            problems.append("borrower_id is missing or empty")
         elif not is_real_uid(uid):
-            problems.append(f"borrowerId '{uid}' is not a real Firebase Auth UID")
-            bad_ids.append(doc.id)
+            problems.append(f"borrower_id '{uid}' is not a real Firebase Auth UID")
         elif uid not in users:
             problems.append("no users/{uid} profile document for this borrower")
 
@@ -131,19 +126,7 @@ def main():
 
     print(f"\n{issue_count} documents with issues.")
 
-    if args.delete_bad:
-        if not bad_ids:
-            print("No applications with a bad borrowerId to delete.")
-            return
-        print("\nApplications that would be deleted:", ", ".join(bad_ids))
-        if input("Type 'yes' to delete them: ").strip().lower() == "yes":
-            for doc_id in bad_ids:
-                db.collection("applications").document(doc_id).delete()
-            print(f"Deleted {len(bad_ids)} applications.")
-        else:
-            print("Nothing deleted.")
-    elif bad_ids:
-        print("\nRun again with --delete-bad to remove the applications with a bad borrowerId.")
+    print("\nRead-only audit complete. No Firestore records were changed.")
 
 
 if __name__ == "__main__":

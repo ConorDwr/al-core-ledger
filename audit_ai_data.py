@@ -16,24 +16,19 @@ LEGACY_IDS = {
     "zgUjrn2rYC4191QTUCeA",
 }
 
-INTENTIONAL_MISSING_FIELDS = {
-    "sample-AL-1045": {"Area_grouped"},
-    "sample-AL-1047": {"BER Rating"},
-}
-
 REQUIRED_FIELDS = [
     "gross_annual_income",
     "existing_monthly_debts",
     "deposit",
     "property_value",
     "requested_loan_amount",
-    "Property Type",
-    "County",
-    "BER Rating",
-    "Number of Bedrooms",
-    "Number of Bathrooms",
-    "Floor Area (m2)",
-    "Area_grouped",
+    "property_type",
+    "county",
+    "ber_rating",
+    "number_of_bedrooms",
+    "number_of_bathrooms",
+    "property_size",
+    "area_grouped",
     "asking_price",
 ]
 
@@ -43,9 +38,9 @@ NUMERIC_FIELDS = [
     "deposit",
     "property_value",
     "requested_loan_amount",
-    "Number of Bedrooms",
-    "Number of Bathrooms",
-    "Floor Area (m2)",
+    "number_of_bedrooms",
+    "number_of_bathrooms",
+    "property_size",
     "asking_price",
 ]
 
@@ -124,7 +119,6 @@ def main():
 
     counts = {
         "valid": 0,
-        "intentional": 0,
         "legacy": 0,
         "issues": 0,
     }
@@ -140,29 +134,6 @@ def main():
 
         problems = check_application(data)
 
-        expected_missing = INTENTIONAL_MISSING_FIELDS.get(app_id)
-
-        if expected_missing is not None:
-            actual_missing = {
-                field for field in REQUIRED_FIELDS
-                if field not in data
-            }
-
-            expected_problems = (
-                len(expected_missing) == 1
-                and actual_missing == expected_missing
-                and len(problems) == 1
-            )
-
-            if expected_problems:
-                counts["intentional"] += 1
-                field = next(iter(expected_missing))
-                print(
-                    f"[{app_id}] INTENTIONAL DEMO INCOMPLETE "
-                    f"- missing {field}"
-                )
-                continue
-
         if problems:
             counts["issues"] += 1
             print(f"[{app_id}] NEEDS ATTENTION")
@@ -175,7 +146,6 @@ def main():
 
     print("\n========== AUDIT SUMMARY ==========")
     print(f"Valid applications: {counts['valid']}")
-    print(f"Intentional demo records: {counts['intentional']}")
     print(f"Legacy applications skipped: {counts['legacy']}")
     print(f"Applications needing attention: {counts['issues']}")
     print("\nRead-only audit. No Firestore data was changed.")

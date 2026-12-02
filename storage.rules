@@ -1,0 +1,47 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function application_data(application_id) {
+      return firestore.get(
+        /databases/(default)/documents/applications/$(application_id)
+      ).data;
+    }
+
+    function is_underwriter() {
+      return request.auth.token.get('role', null) == 'underwriter';
+    }
+
+    function is_assigned_broker(application_id) {
+      return request.auth.token.get('role', null) == 'broker'
+        && application_data(application_id).get('broker_id', null)
+          == request.auth.uid;
+    }
+
+    match /documents/{uid}/{application_id}/{file_name} {
+
+      allow create: if request.auth != null
+        && request.auth.uid == uid
+        && application_data(application_id).borrower_id == uid
+        && request.resource.size <= 10 * 1024 * 1024
+        && (
+          request.resource.contentType == 'image/jpeg'
+          || request.resource.contentType == 'application/pdf'
+        );
+
+      allow read: if request.auth != null
+        && (
+          application_data(application_id).borrower_id == request.auth.uid
+          || is_assigned_broker(application_id)
+          || is_underwriter()
+        );
+
+      allow delete: if request.auth != null
+        && request.auth.uid == uid
+        && application_data(application_id).borrower_id == uid;
+
+      allow update: if false;
+    }
+  }
+}

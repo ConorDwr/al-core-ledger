@@ -30,19 +30,22 @@ OTHER_BORROWER = "someone-else-uid"
 OTHER_BROKER = "someone-else-broker"
 
 PAYLOAD = {
+    "applicant_name": "API Test Borrower",
     "gross_annual_income": 90000,
+    "existing_debt": 0,
     "existing_monthly_debts": 0,
     "deposit": 100000,
     "property_value": 400000,
     "requested_loan_amount": 300000,
-    "propertyAddress": "1 Test Road, Cork",
-    "Property Type": "Semi-D",
-    "County": "Cork",
-    "BER Rating": "C2",
-    "Number of Bedrooms": 3,
-    "Number of Bathrooms": 2,
-    "Floor Area (m2)": 100,
-    "Area_grouped": "ballincollig-cork",
+    "property_address": "1 Test Road, Cork",
+    "area": "Ballincollig",
+    "property_type": "Semi-D",
+    "county": "Cork",
+    "ber_rating": "C2",
+    "number_of_bedrooms": 3,
+    "number_of_bathrooms": 2,
+    "property_size": 100,
+    "area_grouped": "ballincollig-cork",
     "asking_price": 400000,
 }
 
@@ -97,9 +100,9 @@ def main():
     temp_uid = None
     try:
         db.collection("applications").document("api_test_assigned").set(
-            {"borrowerId": OTHER_BORROWER, "brokerId": uids["broker"], "status": "Applied", "requested_loan_amount": 1})
+            {"borrower_id": OTHER_BORROWER, "broker_id": uids["broker"], "status": "Applied", "requested_loan_amount": 1})
         db.collection("applications").document("api_test_other").set(
-            {"borrowerId": OTHER_BORROWER, "brokerId": OTHER_BROKER, "status": "Applied", "requested_loan_amount": 1})
+            {"borrower_id": OTHER_BORROWER, "broker_id": OTHER_BROKER, "status": "Applied", "requested_loan_amount": 1})
 
         # --- tokens
         check("API-1", "No token", 401, call("GET", "/applications"))
@@ -108,39 +111,43 @@ def main():
         check("API-3", "Borrower /me returns their role", 200, r, r.status_code == 200 and r.json().get("role") == "borrower")
 
         # --- creating applications
-        r = call("POST", "/applications", b, json={**PAYLOAD, "borrowerId": "someone-else", "status": "Funded"})
+        r = call("POST", "/applications", b, json=PAYLOAD)
         check("API-4a", "Borrower creates a valid application", 201, r)
         if r.status_code == 201:
-            created_id = r.json()["id"]
+            created_id = r.json()["application_id"]
             doc = call("GET", f"/applications/{created_id}", b).json()
-            check("API-4b", "Server sets borrowerId to the caller and status to Applied", 200,
-                  200, doc.get("borrowerId") == uids["borrower"] and doc.get("status") == "Applied",
-                  note=f"(borrowerId={doc.get('borrowerId')}, status={doc.get('status')})")
+            check("API-4b", "Server sets borrower_id to the caller and status to Applied", 200,
+                  200, doc.get("borrower_id") == uids["borrower"] and doc.get("status") == "Applied",
+                  note=f"(borrower_id={doc.get('borrower_id')}, status={doc.get('status')})")
         missing = {k: v for k, v in PAYLOAD.items() if k != "requested_loan_amount"}
         check("API-5", "Missing required field", 400, call("POST", "/applications", b, json=missing))
-        check("API-6", "Client sends a server-owned field (txHash)", 400, call("POST", "/applications", b, json={**PAYLOAD, "txHash": "0x1"}))
+        check("API-6", "Client sends a server-owned field (tx_hash)", 400, call("POST", "/applications", b, json={**PAYLOAD, "tx_hash": "0x1"}))
+        check("API-6b", "Client cannot assign borrower_id", 400,
+              call("POST", "/applications", b, json={**PAYLOAD, "borrower_id": "someone-else"}))
         check("API-7", "Number sent as text", 400, call("POST", "/applications", b, json={**PAYLOAD, "gross_annual_income": "abc"}))
+        check("API-7b", "Legacy camelCase field is rejected", 400,
+              call("POST", "/applications", b, json={**PAYLOAD, "loanAmount": 300000}))
         check("API-8", "Broker cannot create applications", 403, call("POST", "/applications", br, json=PAYLOAD))
         check("API-9", "Underwriter cannot create applications", 403, call("POST", "/applications", u, json=PAYLOAD))
 
         # --- reading as a borrower
         r = call("GET", "/applications", b)
         rows = r.json() if r.status_code == 200 else []
-        check("API-10", "Borrower lists only their own applications", 200, r, all(x.get("borrowerId") == uids["borrower"] for x in rows))
+        check("API-10", "Borrower lists only their own applications", 200, r, all(x.get("borrower_id") == uids["borrower"] for x in rows))
         check("API-11", "Borrower reads someone else's application", 403, call("GET", "/applications/api_test_other", b))
 
         # --- reading as a broker
         r = call("GET", "/applications", br)
         rows = r.json() if r.status_code == 200 else []
-        ids = [x["id"] for x in rows]
+        ids = [x["application_id"] for x in rows]
         check("API-12", "Broker lists only their assigned applications", 200, r,
-              "api_test_assigned" in ids and "api_test_other" not in ids and all(x.get("brokerId") == uids["broker"] for x in rows))
+              "api_test_assigned" in ids and "api_test_other" not in ids and all(x.get("broker_id") == uids["broker"] for x in rows))
         check("API-13a", "Broker reads an assigned application", 200, call("GET", "/applications/api_test_assigned", br))
         check("API-13b", "Broker reads an unassigned application", 403, call("GET", "/applications/api_test_other", br))
 
         # --- reading as an underwriter
         r = call("GET", "/applications", u)
-        ids = [x["id"] for x in r.json()] if r.status_code == 200 else []
+        ids = [x["application_id"] for x in r.json()] if r.status_code == 200 else []
         check("API-14a", "Underwriter lists all applications", 200, r, "api_test_assigned" in ids and "api_test_other" in ids)
         check("API-14b", "Underwriter reads any application", 200, call("GET", "/applications/api_test_other", u))
         check("API-15", "Unknown application id", 404, call("GET", "/applications/does-not-exist", u))

@@ -3,136 +3,136 @@ const { ethers } = require("hardhat");
 const { loadFixture } = require("@nomicfoundation/hardhat-toolbox/network-helpers");
 
 describe("LoanNote", function () {
-  const borrowerId = ethers.keccak256(ethers.toUtf8Bytes("salt:firebase-uid-123"));
+  const borrower_id = ethers.keccak256(ethers.toUtf8Bytes("salt:firebase-uid-123"));
   const principal = 30000000n; // 300,000.00 EUR in cents
-  const aprBps = 400; // 4.00%
-  const termMonths = 300; // 25 years
+  const apr_bps = 400; // 4.00%
+  const term_months = 300; // 25 years
 
-  const State = { Approved: 0, Funded: 1, Closed: 2 };
+  const loan_state = { Approved: 0, Funded: 1, Closed: 2 };
 
-  async function deployFixture() {
+  async function deploy_fixture() {
     const [admin, minter, stranger, bank] = await ethers.getSigners();
-    const loanNote = await (await ethers.getContractFactory("LoanNote")).deploy();
-    await loanNote.waitForDeployment();
+    const loan_note = await (await ethers.getContractFactory("LoanNote")).deploy();
+    await loan_note.waitForDeployment();
 
-    const MINTER_ROLE = await loanNote.MINTER_ROLE();
-    await loanNote.grantRole(MINTER_ROLE, minter.address);
+    const MINTER_ROLE = await loan_note.MINTER_ROLE();
+    await loan_note.grantRole(MINTER_ROLE, minter.address);
 
-    return { loanNote, admin, minter, stranger, bank, MINTER_ROLE };
+    return { loan_note, admin, minter, stranger, bank, MINTER_ROLE };
   }
 
-  async function mintOne(loanNote, minter, bank) {
-    return loanNote
+  async function mint_one(loan_note, minter, bank) {
+    return loan_note
       .connect(minter)
-      .mintLoan(bank.address, borrowerId, principal, aprBps, termMonths);
+      .mintLoan(bank.address, borrower_id, principal, apr_bps, term_months);
   }
 
   describe("Deployment and roles", function () {
     it("gives the deployer the admin and minter roles", async function () {
-      const { loanNote, admin, MINTER_ROLE } = await loadFixture(deployFixture);
-      expect(await loanNote.hasRole(MINTER_ROLE, admin.address)).to.equal(true);
-      expect(await loanNote.hasRole(await loanNote.DEFAULT_ADMIN_ROLE(), admin.address)).to.equal(true);
+      const { loan_note, admin, MINTER_ROLE } = await loadFixture(deploy_fixture);
+      expect(await loan_note.hasRole(MINTER_ROLE, admin.address)).to.equal(true);
+      expect(await loan_note.hasRole(await loan_note.DEFAULT_ADMIN_ROLE(), admin.address)).to.equal(true);
     });
 
     it("supports the ERC-721 interface", async function () {
-      const { loanNote } = await loadFixture(deployFixture);
-      expect(await loanNote.supportsInterface("0x80ac58cd")).to.equal(true);
+      const { loan_note } = await loadFixture(deploy_fixture);
+      expect(await loan_note.supportsInterface("0x80ac58cd")).to.equal(true);
     });
   });
 
   describe("Minting", function () {
     it("mints a note with the correct loan data", async function () {
-      const { loanNote, minter, bank } = await loadFixture(deployFixture);
-      await mintOne(loanNote, minter, bank);
+      const { loan_note, minter, bank } = await loadFixture(deploy_fixture);
+      await mint_one(loan_note, minter, bank);
 
-      const loan = await loanNote.getLoan(1);
+      const loan = await loan_note.getLoan(1);
       expect(loan.principalCents).to.equal(principal);
-      expect(loan.aprBps).to.equal(aprBps);
-      expect(loan.termMonths).to.equal(termMonths);
-      expect(loan.borrowerId).to.equal(borrowerId);
-      expect(loan.state).to.equal(State.Approved);
-      expect(await loanNote.ownerOf(1)).to.equal(bank.address);
+      expect(loan.aprBps).to.equal(apr_bps);
+      expect(loan.termMonths).to.equal(term_months);
+      expect(loan.borrowerId).to.equal(borrower_id);
+      expect(loan.state).to.equal(loan_state.Approved);
+      expect(await loan_note.ownerOf(1)).to.equal(bank.address);
     });
 
     it("emits a LoanMinted event", async function () {
-      const { loanNote, minter, bank } = await loadFixture(deployFixture);
-      await expect(mintOne(loanNote, minter, bank))
-        .to.emit(loanNote, "LoanMinted")
-        .withArgs(1, borrowerId, principal, aprBps, termMonths);
+      const { loan_note, minter, bank } = await loadFixture(deploy_fixture);
+      await expect(mint_one(loan_note, minter, bank))
+        .to.emit(loan_note, "LoanMinted")
+        .withArgs(1, borrower_id, principal, apr_bps, term_months);
     });
 
     it("increments token IDs", async function () {
-      const { loanNote, minter, bank } = await loadFixture(deployFixture);
-      await mintOne(loanNote, minter, bank);
-      await mintOne(loanNote, minter, bank);
-      expect(await loanNote.ownerOf(2)).to.equal(bank.address);
+      const { loan_note, minter, bank } = await loadFixture(deploy_fixture);
+      await mint_one(loan_note, minter, bank);
+      await mint_one(loan_note, minter, bank);
+      expect(await loan_note.ownerOf(2)).to.equal(bank.address);
     });
 
     it("rejects minting from an account without MINTER_ROLE", async function () {
-      const { loanNote, stranger, bank } = await loadFixture(deployFixture);
+      const { loan_note, stranger, bank } = await loadFixture(deploy_fixture);
       await expect(
-        loanNote.connect(stranger).mintLoan(bank.address, borrowerId, principal, aprBps, termMonths)
-      ).to.be.revertedWithCustomError(loanNote, "AccessControlUnauthorizedAccount");
+        loan_note.connect(stranger).mintLoan(bank.address, borrower_id, principal, apr_bps, term_months)
+      ).to.be.revertedWithCustomError(loan_note, "AccessControlUnauthorizedAccount");
     });
 
     it("rejects invalid loan terms", async function () {
-      const { loanNote, minter, bank } = await loadFixture(deployFixture);
+      const { loan_note, minter, bank } = await loadFixture(deploy_fixture);
       const mint = (id, p, apr, term) =>
-        loanNote.connect(minter).mintLoan(bank.address, id, p, apr, term);
+        loan_note.connect(minter).mintLoan(bank.address, id, p, apr, term);
 
-      await expect(mint(ethers.ZeroHash, principal, aprBps, termMonths)).to.be.revertedWith("Borrower ID required");
-      await expect(mint(borrowerId, 0, aprBps, termMonths)).to.be.revertedWith("Principal must be greater than 0");
-      await expect(mint(borrowerId, principal, 0, termMonths)).to.be.revertedWith("APR must be between 1 and 10000 bps");
-      await expect(mint(borrowerId, principal, 10001, termMonths)).to.be.revertedWith("APR must be between 1 and 10000 bps");
-      await expect(mint(borrowerId, principal, aprBps, 0)).to.be.revertedWith("Term must be greater than 0");
+      await expect(mint(ethers.ZeroHash, principal, apr_bps, term_months)).to.be.revertedWith("Borrower ID required");
+      await expect(mint(borrower_id, 0, apr_bps, term_months)).to.be.revertedWith("Principal must be greater than 0");
+      await expect(mint(borrower_id, principal, 0, term_months)).to.be.revertedWith("APR must be between 1 and 10000 bps");
+      await expect(mint(borrower_id, principal, 10001, term_months)).to.be.revertedWith("APR must be between 1 and 10000 bps");
+      await expect(mint(borrower_id, principal, apr_bps, 0)).to.be.revertedWith("Term must be greater than 0");
     });
   });
 
   describe("Lifecycle state", function () {
     it("moves Approved -> Funded -> Closed and emits events", async function () {
-      const { loanNote, minter, bank } = await loadFixture(deployFixture);
-      await mintOne(loanNote, minter, bank);
+      const { loan_note, minter, bank } = await loadFixture(deploy_fixture);
+      await mint_one(loan_note, minter, bank);
 
-      await expect(loanNote.connect(minter).updateState(1, State.Funded))
-        .to.emit(loanNote, "LoanStateChanged")
-        .withArgs(1, State.Approved, State.Funded);
-      expect((await loanNote.getLoan(1)).state).to.equal(State.Funded);
+      await expect(loan_note.connect(minter).updateState(1, loan_state.Funded))
+        .to.emit(loan_note, "LoanStateChanged")
+        .withArgs(1, loan_state.Approved, loan_state.Funded);
+      expect((await loan_note.getLoan(1)).state).to.equal(loan_state.Funded);
 
-      await loanNote.connect(minter).updateState(1, State.Closed);
-      expect((await loanNote.getLoan(1)).state).to.equal(State.Closed);
+      await loan_note.connect(minter).updateState(1, loan_state.Closed);
+      expect((await loan_note.getLoan(1)).state).to.equal(loan_state.Closed);
     });
 
     it("rejects skipping a state", async function () {
-      const { loanNote, minter, bank } = await loadFixture(deployFixture);
-      await mintOne(loanNote, minter, bank);
-      await expect(loanNote.connect(minter).updateState(1, State.Closed)).to.be.revertedWith(
+      const { loan_note, minter, bank } = await loadFixture(deploy_fixture);
+      await mint_one(loan_note, minter, bank);
+      await expect(loan_note.connect(minter).updateState(1, loan_state.Closed)).to.be.revertedWith(
         "Invalid state transition"
       );
     });
 
     it("rejects moving past Closed", async function () {
-      const { loanNote, minter, bank } = await loadFixture(deployFixture);
-      await mintOne(loanNote, minter, bank);
-      await loanNote.connect(minter).updateState(1, State.Funded);
-      await loanNote.connect(minter).updateState(1, State.Closed);
-      await expect(loanNote.connect(minter).updateState(1, State.Closed)).to.be.revertedWith(
+      const { loan_note, minter, bank } = await loadFixture(deploy_fixture);
+      await mint_one(loan_note, minter, bank);
+      await loan_note.connect(minter).updateState(1, loan_state.Funded);
+      await loan_note.connect(minter).updateState(1, loan_state.Closed);
+      await expect(loan_note.connect(minter).updateState(1, loan_state.Closed)).to.be.revertedWith(
         "Invalid state transition"
       );
     });
 
     it("rejects state changes from an account without MINTER_ROLE", async function () {
-      const { loanNote, minter, stranger, bank } = await loadFixture(deployFixture);
-      await mintOne(loanNote, minter, bank);
+      const { loan_note, minter, stranger, bank } = await loadFixture(deploy_fixture);
+      await mint_one(loan_note, minter, bank);
       await expect(
-        loanNote.connect(stranger).updateState(1, State.Funded)
-      ).to.be.revertedWithCustomError(loanNote, "AccessControlUnauthorizedAccount");
+        loan_note.connect(stranger).updateState(1, loan_state.Funded)
+      ).to.be.revertedWithCustomError(loan_note, "AccessControlUnauthorizedAccount");
     });
 
     it("rejects reading or updating a token that does not exist", async function () {
-      const { loanNote, minter } = await loadFixture(deployFixture);
-      await expect(loanNote.getLoan(99)).to.be.revertedWithCustomError(loanNote, "ERC721NonexistentToken");
-      await expect(loanNote.connect(minter).updateState(99, State.Funded)).to.be.revertedWithCustomError(
-        loanNote,
+      const { loan_note, minter } = await loadFixture(deploy_fixture);
+      await expect(loan_note.getLoan(99)).to.be.revertedWithCustomError(loan_note, "ERC721NonexistentToken");
+      await expect(loan_note.connect(minter).updateState(99, loan_state.Funded)).to.be.revertedWithCustomError(
+        loan_note,
         "ERC721NonexistentToken"
       );
     });

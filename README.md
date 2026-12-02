@@ -17,6 +17,7 @@ Personal data stays off-chain. Only a pseudonymous borrower ID, loan terms and h
 | Path | Purpose |
 |---|---|
 | `app.py` | Flask API: store and read loan applications in Firestore |
+| `SCHEMA.md` | Canonical snake_case application, profile and API schema |
 | `assign_roles.py` | Sets the `role` custom claim on Firebase users |
 | `firestore.rules` | Firestore security rules (role-based access) |
 | `requirements.txt` | Python dependencies |
@@ -59,17 +60,11 @@ The API runs on `http://localhost:5000`.
 | Method | Route | Description |
 |---|---|---|
 | GET | `/health` | Health check |
-| POST | `/applications` | Create an application (`borrowerId`, `loanAmount`, `propertyValue`) |
+| POST | `/applications` | Create an application using the canonical snake_case schema |
 | GET | `/applications` | List applications |
 | GET | `/applications/<id>` | Read one application |
 
-Example (PowerShell):
-
-```powershell
-Invoke-RestMethod -Method Post -Uri http://localhost:5000/applications -ContentType "application/json" -Body '{"borrowerId":"test123","loanAmount":300000,"propertyValue":400000}'
-```
-
-> Current status: this is a test API. It does not yet verify Firebase ID tokens or roles, so do not expose it publicly. Token verification is planned for Sprint 2.
+Application request fields, types, validation rules, workflow statuses and an example payload are documented in [`SCHEMA.md`](SCHEMA.md). All application fields use `snake_case`; camelCase aliases and unknown fields are rejected by the create endpoint. A valid Firebase ID token is required for protected routes.
 
 ## Assign user roles
 
@@ -89,9 +84,9 @@ Copy the contents of `firestore.rules` into **Firebase console, Firestore Databa
 Summary of the rules:
 
 - Borrowers read and edit only their own applications, and only while the status is `Draft`
-- Brokers read only applications assigned to them (`brokerId`)
+- Brokers read only applications assigned to them (`broker_id`)
 - Underwriters read all applications
-- Fields written by the Core API (`valuation`, `aiResult`, `decision`, `tokenId`, `txHash`, `brokerId`) cannot be written by clients
+- Server-managed fields (`valuation`, `ai_result`, `decision`, `token_id`, `tx_hash`, `broker_id`, `settlement` and audit fields) cannot be written by clients
 - Everything else is denied
 
 The Core API uses the Firebase Admin SDK, which bypasses these rules.
@@ -133,11 +128,8 @@ The chain is in-memory, so it resets every time the node restarts. Redeploy cont
 
 ## Roadmap
 
-- Core API: Firebase token verification, role checks and borrower role assignment after sign-up
-- `AuditRegistry` contract storing SHA-256 hashes of credit memos, valuations and approvals
-- Settlement service (Web3.py) that mints the loan note and records the audit hash on underwriter approval
-- AI Engine dispatch from the Core API
-- Possible enhancement: deployment to a public testnet (Polygon Amoy)
+- Keep the AL-Core API, Firestore rules, tests and sample data aligned with [`SCHEMA.md`](SCHEMA.md).
+- Maintain integration compatibility with AL-Mobile, AL-Web and the AL-AI Engine using the canonical snake_case field names.
 
 ## Team
 

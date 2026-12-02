@@ -14,8 +14,8 @@ def audit_hash(bundle: dict) -> str:
 
 
 if __name__ == "__main__":
-    a = {"applicationId": "sample-AL-1042", "valuation": 372000, "decision": "Approve"}
-    b = {"decision": "Approve", "valuation": 372000, "applicationId": "sample-AL-1042"}  # same data, different order
+    a = {"application_id": "sample-AL-1042", "valuation": 372000, "decision_outcome": "approved"}
+    b = {"decision_outcome": "approved", "valuation": 372000, "application_id": "sample-AL-1042"}  # same data, different order
     c = {**a, "valuation": 472000}  # tampered
 
     assert audit_hash(a) == audit_hash(b), "key order must not change the hash"

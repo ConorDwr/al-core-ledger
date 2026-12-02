@@ -25,6 +25,24 @@ def _json_safe(value):
         return value.hex()
     return value
 
+def _loan_terms(application):
+    """Convert canonical snake_case loan fields into smart-contract units."""
+    loan_amount = application.get("requested_loan_amount")
+    interest_rate = application.get("interest_rate", 4.0)
+    term_years = application.get("term_years", 30)
+
+    if loan_amount is None:
+        raise ValueError("Application is missing requested_loan_amount")
+
+    principal_cents = int(round(float(loan_amount) * 100))
+    apr_bps = int(round(float(interest_rate) * 100))
+    term_months = int(round(float(term_years) * 12))
+
+    if principal_cents <= 0 or not (1 <= apr_bps <= 10000) or term_months <= 0:
+        raise ValueError("Loan principal, interest rate or term is outside contract limits")
+
+    return principal_cents, apr_bps, term_months
+
 
 def register_blockchain_routes(app, db, require_auth, can_read):
     """Register settlement and audit endpoints on the existing Flask app."""
@@ -72,7 +90,7 @@ def register_blockchain_routes(app, db, require_auth, can_read):
         tx = contract_function.build_transaction({
             "from": account.address,
             "nonce": nonce,
-            "chainId": w3.eth.chain_id,
+            "chain_id": w3.eth.chain_id,
             "gasPrice": w3.eth.gas_price,
         })
         tx.setdefault("gas", int(w3.eth.estimate_gas(tx) * 1.20))
@@ -100,37 +118,40 @@ def register_blockchain_routes(app, db, require_auth, can_read):
         if not snap.exists:
             return jsonify({"error": "Application not found"}), 404
         application = snap.to_dict() or {}
+        if application.get("sample_data") is True:
+            return jsonify({"error": "Sample applications cannot be settled on the blockchain"}), 403
+
         if application.get("status") != "Underwriter Approved" or (application.get("decision") or {}).get("outcome") != "approved":
             return jsonify({"error": "Only outright underwriter-approved applications can be settled"}), 409
 
         old_settlement = application.get("settlement") or {}
         old_status = old_settlement.get("status")
         if old_status == "settled":
-            return jsonify({"id": app_id, "settlement": _json_safe(old_settlement), "auditHash": old_settlement.get("auditHash"), "message": "Application already settled"}), 200
+            return jsonify({"application_id": app_id, "settlement": _json_safe(old_settlement), "audit_hash": old_settlement.get("audit_hash"), "message": "Application already settled"}), 200
         if old_status == "processing":
             return jsonify({"error": "Settlement is already processing; check again shortly"}), 409
 
         # Reuse the original bundle on retries so its fingerprint never changes.
-        bundle = application.get("auditBundle")
+        bundle = application.get("audit_bundle")
         if not isinstance(bundle, dict):
             bundle = {
-                "schemaVersion": 1,
-                "applicationId": app_id,
+                "schema_version": 1,
+                "application_id": app_id,
                 "application": _json_safe({
                     k: v for k, v in application.items()
-                    if k not in ("settlement", "auditBundle", "auditHash")
+                    if k not in ("settlement", "audit_bundle", "audit_hash")
                 }),
-                "aiCommittee": _json_safe(application.get("aiResult") or {}),
+                "ai_committee": _json_safe(application.get("ai_result") or {}),
                 "valuation": _json_safe(application.get("valuation")),
-                "underwriterDecision": _json_safe({
+                "underwriter_decision": _json_safe({
                     "decision": application.get("decision"),
-                    "decisionBy": application.get("decisionBy"),
-                    "decisionAt": application.get("decisionAt"),
-                    "applicationStatus": application.get("status"),
+                    "decision_by": application.get("decision_by"),
+                    "decision_at": application.get("decision_at"),
+                    "application_status": application.get("status"),
                 }),
             }
         bundle = _json_safe(bundle)
-        digest = application.get("auditHash") or audit_hash(bundle)
+        digest = application.get("audit_hash") or audit_hash(bundle)
 
         # Atomically claim settlement. Previously completed stages are retained for recovery.
         @fb_firestore.transactional
@@ -139,6 +160,8 @@ def register_blockchain_routes(app, db, require_auth, can_read):
             if not latest.exists:
                 return "not_found"
             current = latest.to_dict() or {}
+            if current.get("sample_data") is True:
+                return "sample_data"
             state = current.get("settlement") or {}
             if current.get("status") != "Underwriter Approved" or (current.get("decision") or {}).get("outcome") != "approved":
                 return "not_eligible"
@@ -147,14 +170,16 @@ def register_blockchain_routes(app, db, require_auth, can_read):
             if state.get("status") == "processing":
                 return "processing"
             transaction.update(ref, {
-                "auditBundle": bundle,
-                "auditHash": digest,
+                "audit_bundle": bundle,
+                "audit_hash": digest,
                 "settlement.status": "processing",
-                "settlement.startedAt": __import__("firebase_admin").firestore.SERVER_TIMESTAMP,
+                "settlement.started_at": __import__("firebase_admin").firestore.SERVER_TIMESTAMP,
             })
             return "reserved"
 
         result = reserve(db.transaction())
+        if result == "sample_data":
+            return jsonify({"error": "Sample applications cannot be settled on the blockchain"}), 403
         if result == "not_found":
             return jsonify({"error": "Application not found"}), 404
         if result == "not_eligible":
@@ -163,23 +188,19 @@ def register_blockchain_routes(app, db, require_auth, can_read):
             return jsonify({"error": "Settlement is already processing"}), 409
         if result == "settled":
             latest = ref.get().to_dict() or {}
-            return jsonify({"id": app_id, "settlement": _json_safe(latest.get("settlement") or {}), "message": "Application already settled"}), 200
+            return jsonify({"application_id": app_id, "settlement": _json_safe(latest.get("settlement") or {}), "message": "Application already settled"}), 200
 
         try:
             w3, account, recipient, loan, audit, network = _config()
             state = (ref.get().to_dict() or {}).get("settlement") or {}
             application_id_hash = Web3.keccak(text=app_id)
-            borrower_id_hash = Web3.keccak(text=str(application.get("borrowerId", "")))
+            borrower_id_hash = Web3.keccak(text=str(application.get("borrower_id", "")))
 
             # Stage 1: mint once. A stored tx hash is resumed instead of minting again.
-            token_id = state.get("tokenId")
-            loan_tx_hash = state.get("loanNoteTxHash")
+            token_id = state.get("token_id")
+            loan_tx_hash = state.get("loan_note_tx_hash")
             if not token_id:
-                principal_cents = int(round(float(application["requested_loan_amount"]) * 100))
-                apr_bps = int(round(float(application.get("interest_rate", 4.0)) * 100))
-                term_months = int(round(float(application.get("term_years", 30)) * 12))
-                if principal_cents <= 0 or not (1 <= apr_bps <= 10000) or term_months <= 0:
-                    raise ValueError("Loan principal, interest rate or term is outside contract limits")
+                principal_cents, apr_bps, term_months = _loan_terms(application)
 
                 if loan_tx_hash:
                     receipt = _receipt_for(w3, loan_tx_hash)
@@ -190,14 +211,14 @@ def register_blockchain_routes(app, db, require_auth, can_read):
                     ).build_transaction({
                         "from": account.address,
                         "nonce": nonce,
-                        "chainId": w3.eth.chain_id,
+                        "chain_id": w3.eth.chain_id,
                         "gasPrice": w3.eth.gas_price,
                     })
                     tx.setdefault("gas", int(w3.eth.estimate_gas(tx) * 1.20))
                     signed = account.sign_transaction(tx)
                     tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
                     loan_tx_hash = tx_hash.hex()
-                    ref.update({"settlement.loanNoteTxHash": loan_tx_hash})
+                    ref.update({"settlement.loan_note_tx_hash": loan_tx_hash})
                     receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=120)
                 if receipt.status != 1:
                     raise RuntimeError("LoanNote mint transaction failed on-chain")
@@ -207,13 +228,13 @@ def register_blockchain_routes(app, db, require_auth, can_read):
                 token_id = int(events[0]["args"]["tokenId"])
                 ref.update({
                     "settlement.status": "loan_minted",
-                    "settlement.tokenId": str(token_id),
-                    "settlement.loanNoteTxHash": loan_tx_hash,
+                    "settlement.token_id": str(token_id),
+                    "settlement.loan_note_tx_hash": loan_tx_hash,
                 })
 
             # Stage 2: record audit hash. Check the registry first to make retries safe.
             state = (ref.get().to_dict() or {}).get("settlement") or {}
-            audit_tx_hash = state.get("auditTxHash")
+            audit_tx_hash = state.get("audit_tx_hash")
             if audit.functions.isRecorded(application_id_hash).call():
                 record = audit.functions.getRecord(application_id_hash).call()
                 if Web3.to_hex(record[0]).lower() != digest.lower():
@@ -227,14 +248,14 @@ def register_blockchain_routes(app, db, require_auth, can_read):
                     tx = audit.functions.record(application_id_hash, bytes.fromhex(digest[2:])).build_transaction({
                         "from": account.address,
                         "nonce": nonce,
-                        "chainId": w3.eth.chain_id,
+                        "chain_id": w3.eth.chain_id,
                         "gasPrice": w3.eth.gas_price,
                     })
                     tx.setdefault("gas", int(w3.eth.estimate_gas(tx) * 1.20))
                     signed = account.sign_transaction(tx)
                     tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
                     audit_tx_hash = tx_hash.hex()
-                    ref.update({"settlement.auditTxHash": audit_tx_hash})
+                    ref.update({"settlement.audit_tx_hash": audit_tx_hash})
                     audit_receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=120)
                 if audit_receipt.status != 1:
                     raise RuntimeError("AuditRegistry transaction failed on-chain")
@@ -246,35 +267,35 @@ def register_blockchain_routes(app, db, require_auth, can_read):
             audit_timestamp = datetime.fromtimestamp(audit_block_timestamp, tz=timezone.utc).isoformat()
             settlement = {
                 "status": "settled",
-                "tokenId": str(token_id),
-                "loanNoteTxHash": loan_tx_hash,
-                "auditTxHash": audit_tx_hash,
-                "auditHash": digest,
-                "blockchainTimestamp": audit_timestamp,
+                "token_id": str(token_id),
+                "loan_note_tx_hash": loan_tx_hash,
+                "audit_tx_hash": audit_tx_hash,
+                "audit_hash": digest,
+                "blockchain_timestamp": audit_timestamp,
                 "network": network,
-                "chainId": w3.eth.chain_id,
-                "loanNoteContractAddress": loan.address,
-                "auditRegistryContractAddress": audit.address,
-                "recipientAddress": recipient,
+                "chain_id": w3.eth.chain_id,
+                "loan_note_contract_address": loan.address,
+                "audit_registry_contract_address": audit.address,
+                "recipient_address": recipient,
             }
             ref.update({
                 "settlement": settlement,
-                "tokenId": str(token_id),
-                "txHash": loan_tx_hash,
-                "auditRecordedAt": audit_timestamp,
+                "token_id": str(token_id),
+                "tx_hash": loan_tx_hash,
+                "audit_recorded_at": audit_timestamp,
             })
             return jsonify({
-                "id": app_id,
-                "settlementStatus": "settled",
-                "loanTokenId": str(token_id),
-                "loanNoteTxHash": loan_tx_hash,
-                "auditTxHash": audit_tx_hash,
-                "auditHash": digest,
-                "blockchainTimestamp": audit_timestamp,
+                "application_id": app_id,
+                "settlement_status": "settled",
+                "loan_token_id": str(token_id),
+                "loan_note_tx_hash": loan_tx_hash,
+                "audit_tx_hash": audit_tx_hash,
+                "audit_hash": digest,
+                "blockchain_timestamp": audit_timestamp,
                 "network": network,
-                "chainId": w3.eth.chain_id,
-                "loanNoteContractAddress": loan.address,
-                "auditRegistryContractAddress": audit.address,
+                "chain_id": w3.eth.chain_id,
+                "loan_note_contract_address": loan.address,
+                "audit_registry_contract_address": audit.address,
             }), 200
 
         except Exception as exc:
@@ -282,7 +303,7 @@ def register_blockchain_routes(app, db, require_auth, can_read):
             # Keep any already-mined stage data. A retry resumes from token/tx fields.
             ref.update({
                 "settlement.status": "failed",
-                "settlement.lastError": str(exc)[:500],
+                "settlement.last_error": str(exc)[:500],
             })
             return jsonify({"error": "Settlement failed", "details": str(exc)}), 502
 
@@ -297,8 +318,8 @@ def register_blockchain_routes(app, db, require_auth, can_read):
         if not can_read(application):
             return jsonify({"error": "You cannot access this application"}), 403
 
-        bundle = application.get("auditBundle")
-        digest = application.get("auditHash")
+        bundle = application.get("audit_bundle")
+        digest = application.get("audit_hash")
         settlement = application.get("settlement") or {}
         if not isinstance(bundle, dict) or not digest:
             return jsonify({"error": "No audit bundle is available for this application"}), 404
@@ -321,15 +342,15 @@ def register_blockchain_routes(app, db, require_auth, can_read):
                     and audit.functions.verify(app_hash, bytes.fromhex(digest[2:])).call()
                 )
             return jsonify({
-                "id": app_id,
-                "bundle": _json_safe(bundle),
-                "auditHash": digest,
-                "localHash": local_digest,
+                "application_id": app_id,
+                "audit_bundle": _json_safe(bundle),
+                "audit_hash": digest,
+                "local_hash": local_digest,
                 "verification": {
-                    "recordedOnChain": recorded,
+                    "recorded_on_chain": recorded,
                     "verified": bool(verified),
-                    "onChainHash": on_chain_hash,
-                    "blockchainTimestamp": on_chain_timestamp,
+                    "on_chain_hash": on_chain_hash,
+                    "blockchain_timestamp": on_chain_timestamp,
                     "network": network,
                 },
                 "settlement": _json_safe(settlement),

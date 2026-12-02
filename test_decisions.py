@@ -105,8 +105,8 @@ def main():
         # Start each test application in the state required by the endpoint.
         for ref in seeded_refs:
             ref.set({
-                "borrowerId": "decision-test-borrower",
-                "brokerId": uids["broker"],
+                "borrower_id": "decision-test-borrower",
+                "broker_id": uids["broker"],
                 "status": "AI Deliberated",
                 "requested_loan_amount": 100000,
             })
@@ -237,8 +237,8 @@ def main():
             200,
             response,
             approved_decision.get("outcome") == "approved"
-            and approved_doc.get("decisionBy") == uids["underwriter"]
-            and approved_doc.get("decisionAt") is not None,
+            and approved_doc.get("decision_by") == uids["underwriter"]
+            and approved_doc.get("decision_at") is not None,
         )
 
         response = call(
