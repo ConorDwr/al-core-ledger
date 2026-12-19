@@ -43,6 +43,24 @@ def _loan_terms(application):
 
     return principal_cents, apr_bps, term_months
 
+def _settlement_eligibility_error(application):
+    """Return an error for applications that cannot be settled."""
+    if (
+        application.get("sample_data") is True
+        or application.get("sampleData") is True
+    ):
+        return "Sample applications cannot be settled on the blockchain"
+
+    decision = application.get("decision")
+
+    if (
+        application.get("status") != "Underwriter Approved"
+        or not isinstance(decision, dict)
+        or decision.get("outcome") != "approved"
+    ):
+        return "Only outright underwriter-approved applications can be settled"
+
+    return None
 
 def register_blockchain_routes(app, db, require_auth, can_read):
     """Register settlement and audit endpoints on the existing Flask app."""
@@ -118,11 +136,16 @@ def register_blockchain_routes(app, db, require_auth, can_read):
         if not snap.exists:
             return jsonify({"error": "Application not found"}), 404
         application = snap.to_dict() or {}
-        if application.get("sample_data") is True:
-            return jsonify({"error": "Sample applications cannot be settled on the blockchain"}), 403
 
-        if application.get("status") != "Underwriter Approved" or (application.get("decision") or {}).get("outcome") != "approved":
-            return jsonify({"error": "Only outright underwriter-approved applications can be settled"}), 409
+        eligibility_error = _settlement_eligibility_error(application)
+
+        if eligibility_error:
+            status_code = 403 if (
+                application.get("sample_data") is True
+                or application.get("sampleData") is True
+            ) else 409
+
+            return jsonify({"error": eligibility_error}), status_code
 
         old_settlement = application.get("settlement") or {}
         old_status = old_settlement.get("status")
@@ -160,11 +183,15 @@ def register_blockchain_routes(app, db, require_auth, can_read):
             if not latest.exists:
                 return "not_found"
             current = latest.to_dict() or {}
-            if current.get("sample_data") is True:
-                return "sample_data"
+            eligibility_error = _settlement_eligibility_error(current)
+
+            if eligibility_error:
+                return "sample_data" if (
+                    current.get("sample_data") is True
+                    or current.get("sampleData") is True
+                ) else "not_eligible"
+
             state = current.get("settlement") or {}
-            if current.get("status") != "Underwriter Approved" or (current.get("decision") or {}).get("outcome") != "approved":
-                return "not_eligible"
             if state.get("status") == "settled":
                 return "settled"
             if state.get("status") == "processing":
