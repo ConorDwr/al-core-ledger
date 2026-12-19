@@ -2,8 +2,8 @@
 Assign a role (custom claim) to Firebase users.
 
 Usage:
-    python assign_roles.py                          # sets the three default test accounts
-    python assign_roles.py someone@example.com broker   # sets one user's role
+    python assign_roles.py                              # sets the default test accounts
+    python assign_roles.py someone@example.com admin    # sets one user's role
 
 The user must sign out and back in (or refresh their ID token) before
 the new role appears in their token.
@@ -15,12 +15,14 @@ import firebase_admin
 from firebase_admin import auth, credentials
 
 CRED_PATH = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "serviceAccountKey.json")
-VALID_ROLES = {"borrower", "broker", "underwriter"}
+VALID_ROLES = {"borrower", "broker", "underwriter", "admin"}
 
 DEFAULT_TEST_USERS = {
     "borrower@test.com": "borrower",
     "broker@test.com": "broker",
     "underwriter@test.com": "underwriter",
+    # Override this with ADMIN_TEST_EMAIL if your admin test account uses another email.
+    os.environ.get("ADMIN_TEST_EMAIL", "admin@test.com"): "admin",
 }
 
 

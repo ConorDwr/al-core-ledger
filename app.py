@@ -3,7 +3,7 @@ AL-Core API (Flask).
 
 Every route except /health needs a Firebase ID token:
     Authorization: Bearer <ID token>
-Roles (borrower, broker, underwriter) come from the custom claim in that token.
+Roles (borrower, broker, underwriter, admin) come from the custom claim in that token.
 
     401  missing, invalid or expired token
     403  signed in, but the role is not allowed for this route
@@ -17,7 +17,7 @@ import requests
 import firebase_admin
 from firebase_admin import auth, credentials, firestore
 from flask import Flask, g, jsonify, request
-from flask_cors import CORS
+from flask_cors import CORS, cross_origin
 from blockchain_routes import register_blockchain_routes
 
 CRED_PATH = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "serviceAccountKey.json")
@@ -32,6 +32,11 @@ app = Flask(__name__)
 CORS(app)
 
 ALL_ROLES = ("borrower", "broker", "underwriter")
+ADMIN_ROLES = ("borrower", "broker", "underwriter", "admin")
+ADMIN_CORS_ORIGINS = [
+    "http://localhost:5173",
+    "https://al-web-drab.vercel.app",
+]
 
 # Required application fields, following the AL-AI Engine schema.
 REQUIRED_FIELDS = [
@@ -168,6 +173,44 @@ def can_read(application):
 def is_number(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
+
+def timestamp_to_iso(value):
+    """Convert Firestore datetimes or Firebase Auth millisecond timestamps to ISO 8601."""
+    if value is None:
+        return None
+    from datetime import datetime, timezone
+    if isinstance(value, (int, float)):
+        value = datetime.fromtimestamp(value / 1000, tz=timezone.utc)
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return None
+
+
+def admin_user_payload(user):
+    """Build the public, snake_case user representation returned to AL-Web."""
+    profile_snapshot = db.collection("users").document(user.uid).get()
+    profile = (profile_snapshot.to_dict() or {}) if profile_snapshot.exists else {}
+    metadata = user.user_metadata
+    claims = user.custom_claims or {}
+
+    created_at = profile.get("created_at")
+    if created_at is None:
+        created_at = getattr(metadata, "creation_timestamp", None)
+    last_sign_in_at = getattr(metadata, "last_sign_in_timestamp", None)
+
+    return {
+        "uid": user.uid,
+        "email": user.email,
+        "name": profile.get("full_name") or profile.get("name") or user.display_name,
+        "role": claims.get("role"),
+        "disabled": bool(user.disabled),
+        "created_at": timestamp_to_iso(created_at),
+        "last_sign_in_at": timestamp_to_iso(last_sign_in_at),
+    }
+
+
 register_blockchain_routes(app, db, require_auth, can_read)
 
 
@@ -182,6 +225,62 @@ def health():
 def me():
     """Who the API thinks you are. Useful for checking a token and role."""
     return jsonify(g.user)
+
+
+@app.get("/admin/users")
+@cross_origin(
+    origins=ADMIN_CORS_ORIGINS,
+    methods=["GET", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+@require_auth(roles=("admin",))
+def list_admin_users():
+    """List Firebase Auth users, optionally filtered by their role claim."""
+    role_filter = request.args.get("role")
+    if role_filter is not None and role_filter not in ADMIN_ROLES:
+        return jsonify({
+            "error": "Invalid role filter. Choose borrower, broker, underwriter or admin"
+        }), 400
+
+    try:
+        users = []
+        for user in auth.list_users().iterate_all():
+            user_role = (user.custom_claims or {}).get("role")
+            if role_filter is None or user_role == role_filter:
+                users.append(admin_user_payload(user))
+        return jsonify(users), 200
+    except Exception:
+        app.logger.exception("Unable to list admin users")
+        return jsonify({"error": "Unable to list users"}), 500
+
+
+@app.patch("/admin/users/<uid>/status")
+@cross_origin(
+    origins=ADMIN_CORS_ORIGINS,
+    methods=["PATCH", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+@require_auth(roles=("admin",))
+def update_admin_user_status(uid):
+    """Enable or disable a Firebase user; admins cannot disable themselves."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or not isinstance(body.get("disabled"), bool):
+        return jsonify({"error": "Request body must contain a boolean 'disabled' field"}), 400
+
+    disabled = body["disabled"]
+    if disabled and uid == g.user["uid"]:
+        return jsonify({"error": "You cannot deactivate your own account"}), 400
+
+    try:
+        updated_user = auth.update_user(uid, disabled=disabled)
+        if disabled:
+            auth.revoke_refresh_tokens(uid)
+        return jsonify(admin_user_payload(updated_user)), 200
+    except auth.UserNotFoundError:
+        return jsonify({"error": "User not found"}), 404
+    except Exception:
+        app.logger.exception("Unable to update user status for uid %s", uid)
+        return jsonify({"error": "Unable to update user status"}), 500
 
 
 @app.post("/auth/register-borrower")
