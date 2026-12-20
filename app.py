@@ -466,6 +466,7 @@ def create_application():
     application.setdefault("first_time_buyer", False)
     # The server decides who owns the application and where it starts, not the client.
     application["borrower_id"] = uid
+    application["broker_id"] = "LDRqeSgyDKT8aFFOTSbapvisSK22"
     application["status"] = "Applied"
     application["created_at"] = firestore.SERVER_TIMESTAMP
 
