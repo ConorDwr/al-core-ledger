@@ -12,3 +12,13 @@ __pycache__/
 node_modules/
 artifacts/
 cache/
+
+# Local AI assistant tooling
+.agents/
+.claude/
+skills-lock.json
+
+# Temporary and backup files
+app_snake_case_patch_backup.py
+assign_default_broker.py
+firestore-debug.log
