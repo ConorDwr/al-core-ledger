@@ -326,6 +326,19 @@ def create_application():
     if not isinstance(body, dict) or not body:
         return jsonify({"error": "Request body must be a JSON object"}), 400
 
+    body = dict(body)
+    custom_id = body.pop("application_id", None) if "application_id" in body else None
+
+    if custom_id is not None:
+        if (
+            not isinstance(custom_id, str)
+            or not custom_id
+            or custom_id.strip() != custom_id
+            or len(custom_id) > 128
+            or not all(c.isalnum() or c in "_-" for c in custom_id)
+        ):
+            return jsonify({"error": "Invalid application_id"}), 400
+
     blocked = sorted(PROTECTED_FIELDS & body.keys())
     if blocked:
         return jsonify({"error": "These fields are set by the server: " + ", ".join(blocked)}), 400
@@ -456,7 +469,18 @@ def create_application():
     application["status"] = "Applied"
     application["created_at"] = firestore.SERVER_TIMESTAMP
 
-    _, ref = db.collection("applications").add(application)
+    applications = db.collection("applications")
+
+    if custom_id is not None:
+        ref = applications.document(custom_id)
+
+        if ref.get().exists:
+            return jsonify({"error": "Application ID already exists"}), 409
+
+        ref.set(application)
+    else:
+        _, ref = applications.add(application)
+
     return jsonify({"application_id": ref.id, "status": "Applied"}), 201
 
 
