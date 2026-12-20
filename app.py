@@ -780,17 +780,23 @@ def deliberate_application(app_id):
     )
 
     try:
+
+        app.logger.info("AI Engine URL: %s/committee", AI_ENGINE_URL)
+        app.logger.info("AI payload fields: %s", sorted(payload.keys()))
+
         response = requests.post(
             f"{AI_ENGINE_URL}/committee",
             json=payload,
             timeout=AI_ENGINE_TIMEOUT,
         )
 
+        app.logger.info("AI response status: %s", response.status_code)
+        app.logger.info("AI response body: %s", response.text)
+
         if response.status_code != 200:
             app.logger.error(
-                "AI Engine returned HTTP %s for application %s",
-                response.status_code,
-                app_id,
+                "AI Engine returned HTTP %s",
+                response.status_code
             )
             application_ref.update({
                 "status": "AI Deliberation Failed",
