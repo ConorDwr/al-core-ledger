@@ -107,7 +107,7 @@ def register_blockchain_routes(app, db, require_auth, can_read):
         tx = contract_function.build_transaction({
             "from": account.address,
             "nonce": nonce,
-            "chain_id": w3.eth.chain_id,
+            "chainId": w3.eth.chain_id,
             "gasPrice": w3.eth.gas_price,
         })
         tx.setdefault("gas", int(w3.eth.estimate_gas(tx) * 1.20))
@@ -233,7 +233,7 @@ def register_blockchain_routes(app, db, require_auth, can_read):
                     ).build_transaction({
                         "from": account.address,
                         "nonce": nonce,
-                        "chain_id": w3.eth.chain_id,
+                        "chainId": w3.eth.chain_id,
                         "gasPrice": w3.eth.gas_price,
                     })
                     tx.setdefault("gas", int(w3.eth.estimate_gas(tx) * 1.20))
@@ -270,7 +270,7 @@ def register_blockchain_routes(app, db, require_auth, can_read):
                     tx = audit.functions.record(application_id_hash, bytes.fromhex(digest[2:])).build_transaction({
                         "from": account.address,
                         "nonce": nonce,
-                        "chain_id": w3.eth.chain_id,
+                        "chainId": w3.eth.chain_id,
                         "gasPrice": w3.eth.gas_price,
                     })
                     tx.setdefault("gas", int(w3.eth.estimate_gas(tx) * 1.20))
