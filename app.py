@@ -780,9 +780,8 @@ def deliberate_application(app_id):
     )
 
     try:
-
-        app.logger.info("AI Engine URL: %s/committee", AI_ENGINE_URL)
-        app.logger.info("AI payload fields: %s", sorted(payload.keys()))
+        app.logger.warning("AI Engine URL: %s/committee", AI_ENGINE_URL)
+        app.logger.warning("AI payload fields: %s", sorted(payload.keys()))
 
         response = requests.post(
             f"{AI_ENGINE_URL}/committee",
@@ -790,13 +789,14 @@ def deliberate_application(app_id):
             timeout=AI_ENGINE_TIMEOUT,
         )
 
-        app.logger.info("AI response status: %s", response.status_code)
-        app.logger.info("AI response body: %s", response.text)
+        app.logger.warning("AI response status: %s", response.status_code)
+        app.logger.warning("AI response body: %s", response.text)
 
         if response.status_code != 200:
             app.logger.error(
-                "AI Engine returned HTTP %s",
-                response.status_code
+                "AI Engine returned HTTP %s: %s",
+                response.status_code,
+                response.text
             )
             application_ref.update({
                 "status": "AI Deliberation Failed",
