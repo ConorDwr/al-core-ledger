@@ -19,6 +19,15 @@ service firebase.storage {
           == request.auth.uid;
     }
 
+    function valid_document_type(document_type) {
+      return document_type in [
+        'photo_id',
+        'payslips',
+        'bank_statements',
+        'property_documents'
+      ];
+    }
+
     match /documents/{uid}/{application_id}/{file_name} {
 
       allow create: if request.auth != null
@@ -28,11 +37,19 @@ service firebase.storage {
         && (
           request.resource.contentType == 'image/jpeg'
           || request.resource.contentType == 'application/pdf'
-        );
+        )
+        && request.resource.metadata.get('application_id', null)
+          == application_id
+        && valid_document_type(
+          request.resource.metadata.get('document_type', '')
+        )
+        && request.resource.metadata.get('borrower_name', '') != ''
+        && request.resource.metadata.get('borrower_email', '') != '';
 
       allow read: if request.auth != null
+        && application_data(application_id).borrower_id == uid
         && (
-          application_data(application_id).borrower_id == request.auth.uid
+          request.auth.uid == uid
           || is_assigned_broker(application_id)
           || is_underwriter()
         );

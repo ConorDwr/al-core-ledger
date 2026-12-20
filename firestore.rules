@@ -3,7 +3,6 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ---------- Helpers ----------
     function signed_in() {
       return request.auth != null;
     }
@@ -12,361 +11,250 @@ service cloud.firestore {
       return request.auth.token.get('role', null);
     }
 
-    function is_borrower()    { return signed_in() && role() == 'borrower'; }
-    function is_broker()      { return signed_in() && role() == 'broker'; }
-    function is_underwriter() { return signed_in() && role() == 'underwriter'; }
-
-    // Fields only the Core API (Admin SDK) may write. Clients can never set these.
-    function protected_fields() {
-      return [
-        'token_id', 'tx_hash', 'ai_result', 'valuation', 'decision',
-        'decision_by', 'decision_at', 'broker_id', 'settlement',
-        'audit_bundle', 'audit_hash', 'audit_recorded_at', 'sample_data',
-        'payment', 'demo_valuation', 'demo_decision',
-        'ai_deliberated_at', 'ai_deliberation_started_at',
-        'ai_deliberation_error'
-      ];
+    function is_borrower() {
+      return signed_in() && role() == 'borrower';
     }
 
-    // Only canonical schema fields may exist on application documents.
-    function application_fields() {
+    function is_broker() {
+      return signed_in() && role() == 'broker';
+    }
+
+    function is_underwriter() {
+      return signed_in() && role() == 'underwriter';
+    }
+
+    function protected_application_fields() {
       return [
-        'applicant_name', 'borrower_id', 'broker_id', 'reference_number',
-        'status', 'gross_annual_income', 'existing_debt',
-        'existing_monthly_debts', 'deposit', 'first_time_buyer',
-        'property_address', 'area', 'county', 'property_type',
-        'property_size', 'ber_rating', 'number_of_bedrooms',
-        'number_of_bathrooms', 'area_grouped', 'asking_price',
-        'property_value', 'requested_loan_amount', 'interest_rate',
-        'term_years', 'created_at', 'updated_at', 'ai_result',
+        'reference_number', 'token_id', 'tx_hash', 'ai_result',
+        'valuation', 'decision', 'broker_id',
         'ai_deliberated_at', 'ai_deliberation_started_at',
-        'ai_deliberation_error', 'valuation', 'decision',
-        'decision_by', 'decision_at', 'token_id', 'tx_hash',
+        'ai_deliberation_error', 'decision_by', 'decision_at',
         'audit_bundle', 'audit_hash', 'audit_recorded_at',
-        'settlement', 'payment', 'sample_data', 'demo_valuation',
+        'settlement', 'sample_data', 'demo_valuation',
         'demo_decision'
       ];
     }
 
-    function required_application_fields() {
-      return [
-        'applicant_name', 'borrower_id', 'status',
-        'gross_annual_income', 'existing_debt', 'existing_monthly_debts',
-        'deposit', 'property_address', 'area', 'county', 'property_type',
-        'property_size', 'ber_rating', 'number_of_bedrooms',
-        'number_of_bathrooms', 'area_grouped', 'asking_price',
-        'property_value', 'requested_loan_amount'
-      ];
-    }
-
     function application_data(app_id) {
-      return get(/databases/$(database)/documents/applications/$(app_id)).data;
+      return get(
+        /databases/$(database)/documents/applications/$(app_id)
+      ).data;
     }
 
-    // Borrower who owns the application, the assigned broker, or any underwriter
+    function is_application_borrower(app_id) {
+      return signed_in()
+        && application_data(app_id).borrower_id == request.auth.uid;
+    }
+
+    function is_assigned_broker(app_id) {
+      return signed_in()
+        && is_broker()
+        && application_data(app_id).get('broker_id', null) == request.auth.uid;
+    }
+
     function is_participant(app_id) {
-      let a = application_data(app_id);
-      return signed_in() && (
-        a.borrower_id == request.auth.uid ||
-        a.get('broker_id', null) == request.auth.uid ||
-        is_underwriter()
-      );
+      return is_application_borrower(app_id)
+        || is_assigned_broker(app_id)
+        || is_underwriter();
     }
 
-// ---------- users ----------
-match /users/{user_id} {
+    function valid_profile_fields(data) {
+      return data.keys().hasAll([
+        'full_name', 'email', 'phone', 'date_of_birth',
+        'address', 'consent_given', 'consent_at',
+        'created_at', 'updated_at'
+      ])
+      && data.keys().hasOnly([
+        'full_name', 'email', 'phone', 'date_of_birth',
+        'address', 'consent_given', 'consent_at',
+        'created_at', 'updated_at'
+      ]);
+    }
 
-  // Users can read their own profile; underwriters can read all profiles.
-  allow read: if signed_in()
-    && (request.auth.uid == user_id || is_underwriter());
+    // USER PROFILES
+    match /users/{user_id} {
+      allow read: if signed_in()
+        && (request.auth.uid == user_id || is_underwriter());
 
-  // Users can create their own profile with approved fields only.
-  allow create: if signed_in()
-    && request.auth.uid == user_id
-    && request.resource.data.keys().hasOnly([
-      'full_name',
-      'email',
-      'phone',
-      'date_of_birth',
-      'address',
-      'consent_given',
-      'consent_at',
-      'created_at',
-      'updated_at'
-    ])
-    && request.resource.data.keys().hasAll([
-      'full_name',
-      'email',
-      'phone',
-      'date_of_birth',
-      'address',
-      'consent_given',
-      'consent_at',
-      'created_at',
-      'updated_at'
-    ])
-    && request.resource.data.full_name is string
-    && request.resource.data.email is string
-    && request.resource.data.phone is string
-    && request.resource.data.date_of_birth is string
-    && request.resource.data.address is string
-    && request.resource.data.consent_given == true
-    && request.resource.data.consent_at == request.time
-    && request.resource.data.created_at == request.time
-    && request.resource.data.updated_at == request.time;
+      allow create: if signed_in()
+        && request.auth.uid == user_id
+        && valid_profile_fields(request.resource.data);
 
-  // Users can update their own profile but cannot change consent or creation time.
-  allow update: if signed_in()
-    && request.auth.uid == user_id
-    && request.resource.data.keys().hasOnly([
-      'full_name',
-      'email',
-      'phone',
-      'date_of_birth',
-      'address',
-      'consent_given',
-      'consent_at',
-      'created_at',
-      'updated_at'
-    ])
-    && request.resource.data.keys().hasAll([
-      'full_name',
-      'email',
-      'phone',
-      'date_of_birth',
-      'address',
-      'consent_given',
-      'consent_at',
-      'created_at',
-      'updated_at'
-    ])
-    && request.resource.data.full_name is string
-    && request.resource.data.email is string
-    && request.resource.data.phone is string
-    && request.resource.data.date_of_birth is string
-    && request.resource.data.address is string
-    && request.resource.data.consent_given == resource.data.consent_given
-    && request.resource.data.consent_at == resource.data.consent_at
-    && request.resource.data.created_at == resource.data.created_at
-    && request.resource.data.updated_at == request.time;
+      allow update: if signed_in()
+        && request.auth.uid == user_id
+        && valid_profile_fields(request.resource.data)
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly([
+            'full_name', 'email', 'phone',
+            'date_of_birth', 'address', 'updated_at'
+          ]);
 
-  allow delete: if false;
-}
+      allow delete: if false;
+    }
 
-    // ---------- applications ----------
+    // APPLICATIONS
     match /applications/{app_id} {
       allow read: if signed_in() && (
-        resource.data.borrower_id == request.auth.uid ||
-        (is_broker() && resource.data.get('broker_id', null) == request.auth.uid) ||
-        is_underwriter()
+        resource.data.borrower_id == request.auth.uid
+        || (
+          is_broker()
+          && resource.data.get('broker_id', null) == request.auth.uid
+        )
+        || is_underwriter()
       );
 
-      // Borrowers can create their own application as a draft or submitted
       allow create: if is_borrower()
         && request.resource.data.borrower_id == request.auth.uid
         && request.resource.data.status in ['Draft', 'Applied']
-        && request.resource.data.keys().hasOnly(application_fields())
-        && request.resource.data.keys().hasAll(required_application_fields())
-        && !request.resource.data.keys().hasAny(protected_fields());
+        && !request.resource.data.keys()
+          .hasAny(protected_application_fields());
 
-      // Borrowers can only edit their own application while it is still a draft.
-      // Every later status change goes through the Core API.
       allow update: if is_borrower()
         && resource.data.borrower_id == request.auth.uid
         && resource.data.status == 'Draft'
         && request.resource.data.borrower_id == resource.data.borrower_id
         && request.resource.data.status in ['Draft', 'Applied']
-        && request.resource.data.keys().hasOnly(application_fields())
-        && request.resource.data.keys().hasAll(required_application_fields())
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(protected_fields());
+        && !request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasAny(protected_application_fields());
 
       allow delete: if is_borrower()
         && resource.data.borrower_id == request.auth.uid
         && resource.data.status == 'Draft';
     }
 
-    // ---------- brokerAssignments (written by the Core API only) ----------
+    // BROKER ASSIGNMENTS
     match /brokerAssignments/{assignment_id} {
       allow read: if signed_in() && (
-        resource.data.broker_id == request.auth.uid ||
-        resource.data.borrower_id == request.auth.uid ||
-        is_underwriter()
+        resource.data.broker_id == request.auth.uid
+        || resource.data.borrower_id == request.auth.uid
+        || is_underwriter()
       );
+
       allow write: if false;
     }
 
-    // ---------- messages ----------
+    // MESSAGES
     match /messages/{message_id} {
-      // Application participants can read messages.
       allow read: if is_participant(resource.data.application_id);
 
-      // Only the borrower or assigned broker can create messages.
       allow create: if signed_in()
         && request.resource.data.keys().hasAll([
-          'application_id', 'owner_id', 'sender_id',
+          'application_id', 'borrower_id', 'sender_id',
           'from_borrower', 'sender_name', 'text', 'sent_at'
         ])
         && request.resource.data.keys().hasOnly([
-          'application_id', 'owner_id', 'sender_id',
+          'application_id', 'borrower_id', 'sender_id',
           'from_borrower', 'sender_name', 'text', 'sent_at'
         ])
-        && request.resource.data.application_id is string
-        && request.resource.data.owner_id is string
-        && request.resource.data.sender_id == request.auth.uid
-        && request.resource.data.sender_name is string
-        && request.resource.data.text is string
-        && request.resource.data.text.size() > 0
-        && request.resource.data.sent_at == request.time
-        && exists(/databases/$(database)/documents/applications/$(request.resource.data.application_id))
-        && request.resource.data.owner_id
+        && request.resource.data.borrower_id
           == application_data(request.resource.data.application_id).borrower_id
+        && request.resource.data.sender_id == request.auth.uid
         && (
           (
             is_borrower()
-            && application_data(request.resource.data.application_id).borrower_id == request.auth.uid
+            && request.resource.data.borrower_id == request.auth.uid
             && request.resource.data.from_borrower == true
           )
           ||
           (
-            is_broker()
-            && application_data(request.resource.data.application_id).get('broker_id', null) == request.auth.uid
+            is_assigned_broker(request.resource.data.application_id)
             && request.resource.data.from_borrower == false
           )
-        );
+        )
+        && request.resource.data.sender_name is string
+        && request.resource.data.text is string;
 
-      // Messages cannot be edited or deleted by clients.
       allow update, delete: if false;
     }
 
-// ---------- documents (metadata only, files live in Storage) ----------
-match /documents/{document_id} {
+    // DOCUMENTS
+    match /documents/{document_id} {
+      allow read: if is_participant(resource.data.application_id);
 
-  // Application participants can read document metadata.
-  allow read: if is_participant(resource.data.application_id);
+      allow create: if signed_in()
+        && request.resource.data.keys().hasAll([
+          'application_id', 'borrower_id', 'type',
+          'storage_path', 'uploaded_at'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'application_id', 'borrower_id', 'type',
+          'storage_path', 'uploaded_at'
+        ])
+        && request.resource.data.borrower_id == request.auth.uid
+        && is_application_borrower(request.resource.data.application_id)
+        && request.resource.data.type in [
+          'photo_id',
+          'payslips',
+          'bank_statements',
+          'property_documents'
+        ]
+        && request.resource.data.storage_path.matches(
+          'documents/' + request.auth.uid + '/'
+          + request.resource.data.application_id + '/[^/]+'
+        );
 
-  // Borrowers can create metadata only for their own application.
-  allow create: if is_borrower()
-    && request.resource.data.keys().hasAll([
-      'application_id', 'owner_id', 'type', 'storage_path', 'uploaded_at'
-    ])
-    && request.resource.data.keys().hasOnly([
-      'application_id', 'owner_id', 'type', 'storage_path', 'uploaded_at'
-    ])
-    && request.resource.data.application_id is string
-    && request.resource.data.owner_id == request.auth.uid
-    && application_data(request.resource.data.application_id).borrower_id
-      == request.auth.uid
-    && request.resource.data.type in [
-      'photo_id',
-      'payslips',
-      'bank_statements',
-      'property_documents'
-    ]
-    && request.resource.data.storage_path is string
-    && request.resource.data.storage_path.matches(
-      'documents/' + request.auth.uid + '/'
-      + request.resource.data.application_id + '/.+'
-    )
-    && request.resource.data.uploaded_at == request.time;
+      allow delete: if signed_in()
+        && resource.data.borrower_id == request.auth.uid
+        && is_application_borrower(resource.data.application_id);
 
-  // Borrowers can delete their own metadata.
-  allow delete: if is_borrower()
-    && resource.data.owner_id == request.auth.uid;
+      allow update: if false;
+    }
 
-  // Metadata cannot be edited.
-  allow update: if false;
-}
-
-    // ---------- supportTickets ----------
+    // SUPPORT TICKETS
     match /supportTickets/{ticket_id} {
-
-      // Borrowers can read their own tickets.
-      // Underwriters can read all support tickets.
-      allow read: if signed_in()
-        && (
-          resource.data.owner_id == request.auth.uid
-          || is_underwriter()
-        );
-
-      // Borrowers can submit their own support tickets.
       allow create: if is_borrower()
         && request.resource.data.keys().hasAll([
-          'owner_id',
-          'reference',
-          'topic',
-          'subject',
-          'message',
-          'reply_email',
-          'status',
-          'created_at'
+          'borrower_id', 'reference_number', 'topic',
+          'subject', 'message', 'reply_email',
+          'status', 'created_at'
         ])
         && request.resource.data.keys().hasOnly([
-          'owner_id',
-          'reference',
-          'topic',
-          'subject',
-          'message',
-          'reply_email',
-          'status',
-          'created_at'
+          'borrower_id', 'reference_number', 'topic',
+          'subject', 'message', 'reply_email',
+          'status', 'created_at'
         ])
-        && request.resource.data.owner_id == request.auth.uid
-        && request.resource.data.reference is string
-        && request.resource.data.topic is string
-        && request.resource.data.subject is string
-        && request.resource.data.subject.size() > 0
-        && request.resource.data.message is string
-        && request.resource.data.message.size() > 0
-        && request.resource.data.reply_email is string
-        && request.resource.data.status == 'Open'
-        && request.resource.data.created_at == request.time;
+        && request.resource.data.borrower_id == request.auth.uid
+        && request.resource.data.status == 'Open';
 
-      // Tickets cannot be edited or deleted by clients.
+      allow read: if signed_in() && (
+        resource.data.borrower_id == request.auth.uid
+        || is_underwriter()
+      );
+
       allow update, delete: if false;
     }
 
-    // ---------- reviews ----------
+    // REVIEWS
     match /reviews/{review_id} {
-
-      // Borrowers can read their own reviews; underwriters can read all.
-      allow read: if signed_in()
-        && (
-          resource.data.owner_id == request.auth.uid
-          || is_underwriter()
-        );
-
-      // Borrowers can submit their own reviews.
       allow create: if is_borrower()
         && request.resource.data.keys().hasAll([
-          'owner_id',
-          'stars',
-          'comment',
-          'created_at'
+          'borrower_id', 'stars', 'comment', 'created_at'
         ])
         && request.resource.data.keys().hasOnly([
-          'owner_id',
-          'stars',
-          'comment',
-          'created_at'
+          'borrower_id', 'stars', 'comment', 'created_at'
         ])
-        && request.resource.data.owner_id == request.auth.uid
+        && request.resource.data.borrower_id == request.auth.uid
         && request.resource.data.stars is int
         && request.resource.data.stars >= 1
-        && request.resource.data.stars <= 5
-        && request.resource.data.comment is string
-        && request.resource.data.created_at == request.time;
+        && request.resource.data.stars <= 5;
 
-      // Reviews cannot be edited or deleted by clients.
+      allow read: if signed_in() && (
+        resource.data.borrower_id == request.auth.uid
+        || is_underwriter()
+      );
+
       allow update, delete: if false;
     }
 
-    // ---------- auditRecords (written by the Core API only) ----------
+    // AUDIT RECORDS
     match /auditRecords/{record_id} {
       allow read: if is_underwriter();
       allow write: if false;
     }
 
-    // Everything else is denied
+    // DEFAULT DENY
     match /{document=**} {
       allow read, write: if false;
     }

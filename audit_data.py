@@ -21,8 +21,18 @@ from firebase_admin import auth, credentials, firestore
 
 CRED_PATH = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "serviceAccountKey.json")
 
-STATUSES = ["Applied", "AI Deliberating", "AI Deliberated", "AI Deliberation Failed", "Underwriter Approved", "Conditionally Approved", "Declined", "Funded", "Closed"]
-ALLOWED_STATUSES = STATUSES + ["Draft"]
+ALLOWED_STATUSES = [
+    "Draft",
+    "Applied",
+    "AI Deliberating",
+    "AI Deliberation Failed",
+    "AI Deliberated",
+    "Underwriter Approved",
+    "Conditionally Approved",
+    "Declined",
+    "Funded",
+    "Closed",
+]
 
 APP_FIELDS = [
     "borrower_id", "created_at", "status", "applicant_name",
@@ -88,7 +98,7 @@ def main():
 
         status = d.get("status")
         if status not in ALLOWED_STATUSES:
-            problems.append(f"status '{status}' is not one of {STATUSES}")
+            problems.append(f"status '{status}' is not one of {ALLOWED_STATUSES}")
 
         missing = [f for f in APP_FIELDS if f not in d]
         if missing:

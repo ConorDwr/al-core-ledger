@@ -1,4 +1,4 @@
-"""
+﻿"""
 AL-Core API (Flask).
 
 Every route except /health needs a Firebase ID token:
@@ -26,7 +26,7 @@ db = firestore.client()
 
 # AL-AI Engine configuration
 AI_ENGINE_URL = os.environ.get("AI_ENGINE_URL", "").rstrip("/")
-AI_ENGINE_TIMEOUT = 150
+AI_ENGINE_TIMEOUT = 600
 
 app = Flask(__name__)
 CORS(app)
@@ -38,86 +38,98 @@ ADMIN_CORS_ORIGINS = [
     "https://al-web-drab.vercel.app",
 ]
 
-# Required application fields, following the AL-AI Engine schema.
+# Required application fields, following SCHEMA.md and the AL-AI Engine contract.
 REQUIRED_FIELDS = [
+    "requested_loan_amount",
+    "property_value",
+    "property_address",
+    "property_type",
+    "property_size",
+    "ber_rating",
+    "asking_price",
     "gross_annual_income",
     "existing_debt",
     "existing_monthly_debts",
     "deposit",
-    "property_value",
-    "requested_loan_amount",
-    "property_address",
-    "area",
-    "property_type",
+    "term_years",
     "county",
-    "ber_rating",
+    "area_grouped",
     "number_of_bedrooms",
     "number_of_bathrooms",
-    "property_size",
-    "area_grouped",
-    "asking_price",
 ]
 
 # Fields that must contain numeric values.
 NUMERIC_FIELDS = [
+    "requested_loan_amount",
+    "property_value",
+    "property_size",
+    "asking_price",
     "gross_annual_income",
     "existing_debt",
     "existing_monthly_debts",
     "deposit",
-    "property_value",
-    "requested_loan_amount",
-    "number_of_bedrooms",
-    "number_of_bathrooms",
-    "property_size",
-    "asking_price",
+    "term_years",
 ]
 
-# Fields that must contain text values.
+# Required text fields.
 STRING_FIELDS = [
     "property_address",
-    "area",
     "property_type",
     "county",
     "ber_rating",
     "area_grouped",
 ]
 
-OPTIONAL_NUMERIC_FIELDS = [
-    "interest_rate",
-    "term_years",
-]
+OPTIONAL_NUMERIC_FIELDS = ["interest_rate"]
 
-OPTIONAL_BOOLEAN_FIELDS = [
-    "first_time_buyer",
-]
+OPTIONAL_BOOLEAN_FIELDS = ["first_time_buyer"]
 
 OPTIONAL_STRING_FIELDS = [
+    "applicant_name",
     "reference_number",
+    "area",
 ]
 
 INTEGER_FIELDS = [
+    "term_years",
     "number_of_bedrooms",
     "number_of_bathrooms",
 ]
 
-OPTIONAL_INTEGER_FIELDS = [
-    "term_years",
-]
-
 # Fields only the server may set. Clients that send them get a 400.
 PROTECTED_FIELDS = {
-    "borrower_id", "broker_id", "status", "created_at", "updated_at",
-    "ai_result", "ai_deliberated_at", "ai_deliberation_started_at",
-    "ai_deliberation_error", "valuation", "decision", "decision_by",
-    "decision_at", "token_id", "tx_hash", "audit_bundle", "audit_hash",
-    "audit_recorded_at", "settlement", "payment", "sample_data",
-    "demo_valuation", "demo_decision",
+    "borrower_id",
+    "broker_id",
+    "status",
+    "created_at",
+    "updated_at",
+    "ai_result",
+    "ai_deliberated_at",
+    "ai_deliberation_started_at",
+    "ai_deliberation_error",
+    "valuation",
+    "decision",
+    "decision_by",
+    "decision_at",
+    "token_id",
+    "tx_hash",
+    "audit_bundle",
+    "audit_hash",
+    "audit_recorded_at",
+    "settlement",
+    "payment",
+    "sample_data",
+    "demo_valuation",
+    "demo_decision",
 }
 
-CLIENT_FIELDS = set(REQUIRED_FIELDS) | {
-    "applicant_name", "reference_number", "interest_rate", "term_years",
-    "first_time_buyer"
-}
+CLIENT_FIELDS = (
+    set(REQUIRED_FIELDS)
+    | set(STRING_FIELDS)
+    | set(OPTIONAL_NUMERIC_FIELDS)
+    | set(OPTIONAL_BOOLEAN_FIELDS)
+    | set(OPTIONAL_STRING_FIELDS)
+)
 
 
 # ------------------------------------------------------------------ auth
@@ -151,11 +163,19 @@ def require_auth(roles=None):
 
 # ------------------------------------------------------------------ helpers
 def serialise(doc):
-    data = doc.to_dict() or {}
-    data["application_id"] = doc.id
-    for key, value in data.items():
+    """Return an application document with an application_id and ISO timestamps."""
+
+    def convert(value):
+        if isinstance(value, dict):
+            return {key: convert(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [convert(item) for item in value]
         if hasattr(value, "isoformat"):
-            data[key] = value.isoformat()
+            return value.isoformat()
+        return value
+
+    data = convert(doc.to_dict() or {})
+    data["application_id"] = doc.id
     return data
 
 
@@ -203,7 +223,7 @@ def admin_user_payload(user):
     return {
         "uid": user.uid,
         "email": user.email,
-        "name": profile.get("full_name") or profile.get("name") or user.display_name,
+        "full_name": profile.get("full_name") or user.display_name,
         "role": claims.get("role"),
         "disabled": bool(user.disabled),
         "created_at": timestamp_to_iso(created_at),
@@ -418,10 +438,10 @@ def create_application():
 
     uid = g.user["uid"]
     application = dict(body)
-    if not application.get("applicant_name"):
+    if "applicant_name" not in application:
         profile = db.collection("users").document(uid).get()
-        profile_data = profile.to_dict() or {} if profile.exists else {}
-        application["applicant_name"] = profile_data.get("full_name")
+        if profile.exists and profile.to_dict().get("full_name"):
+            application["applicant_name"] = profile.to_dict()["full_name"]
 
     if not isinstance(application.get("applicant_name"), str) or not application["applicant_name"].strip():
         return jsonify({"error": "applicant_name is required or must exist in the user profile"}), 400

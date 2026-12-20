@@ -1,8 +1,8 @@
 # AL-Core Canonical Application Schema
 
-**Schema version:** 1
-**Naming convention:** `snake_case` for all application, profile, nested object, API request and API response fields. Custom Firestore and Storage Rules helper functions also use `snake_case`.
-**Firestore collection:** `applications`
+**Schema version:** 1  
+**Naming convention:** `snake_case` for all application, profile, nested object, API request and API response fields. Custom Firestore and Storage Rules helper functions also use `snake_case`.  
+**Firestore collection:** `applications`  
 **Application document ID:** Firestore-generated ID; exposed by the API as `application_id`.
 
 All AL subsystems must use these exact field names. Do not send camelCase aliases, spaced field names, or duplicate versions of the same value.
@@ -96,6 +96,46 @@ Stripe metadata sent by AL-Core uses `application_id` and `borrower_id`. AL-Core
 - `updated_at` (timestamp)
 
 Roles remain Firebase custom claims (`role`), not profile fields.
+
+## Additional client collections
+
+The following collection fields were agreed from the AL-Mobile integration proposal. Collection names remain unchanged.
+
+### `documents`
+
+- `application_id` (string)
+- `borrower_id` (string; Firebase Auth UID of the borrower associated with the application)
+- `type` (`photo_id`, `payslips`, `bank_statements`, or `property_documents`)
+- `storage_path` (string)
+- `uploaded_at` (timestamp)
+
+### `messages`
+
+- `application_id` (string)
+- `borrower_id` (string; Firebase Auth UID of the borrower associated with the application)
+- `sender_id` (string; authenticated sender UID)
+- `from_borrower` (boolean)
+- `sender_name` (string)
+- `text` (string)
+- `sent_at` (timestamp)
+
+### `supportTickets`
+
+- `borrower_id` (string; Firebase Auth UID of the borrower who submitted the support ticket)
+- `reference_number` (string)
+- `topic` (string)
+- `subject` (string)
+- `message` (string)
+- `reply_email` (string)
+- `status` (string; new tickets start as `Open`)
+- `created_at` (timestamp)
+
+### `reviews`
+
+- `borrower_id` (string; Firebase Auth UID of the borrower who submitted the review)
+- `stars` (integer from 1 to 5)
+- `comment` (string)
+- `created_at` (timestamp)
 
 ## API conventions
 

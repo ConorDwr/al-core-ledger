@@ -1,4 +1,3 @@
-
 require("@nomicfoundation/hardhat-toolbox");
 
 /** @type import('hardhat/config').HardhatUserConfig */
@@ -15,7 +14,7 @@ module.exports = {
       chainId: 31337,
     },
     sepolia: {
-      url: process.env.BLOCKCHAIN_RPC_URL,
+      url: process.env.BLOCKCHAIN_RPC_URL || "http://127.0.0.1:8545",
       chainId: 11155111,
       accounts: process.env.BLOCKCHAIN_PRIVATE_KEY
         ? [process.env.BLOCKCHAIN_PRIVATE_KEY]

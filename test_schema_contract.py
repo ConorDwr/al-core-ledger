@@ -126,6 +126,28 @@ class CanonicalSchemaTests(unittest.TestCase):
                 "loanTerm": 30,
             })
 
+    def test_firestore_rules_use_the_agreed_mobile_collection_fields(self):
+        rules = (ROOT / "firestore.rules").read_text(encoding="utf-8")
+        self.assertIn("borrower_id", rules)
+        self.assertNotIn("owner_id", rules)
+        self.assertIn("a.borrower_id", rules)
+        self.assertIn("request.resource.data.borrower_id", rules)
+        self.assertIn("request.resource.data.sender_id", rules)
+        self.assertIn("request.resource.data.application_id", rules)
+        self.assertIn("'application_id', 'borrower_id', 'type'", rules)
+        self.assertIn("'reference_number'", rules)
+        self.assertNotIn("request.resource.data.reference is string", rules)
+
+    def test_emulator_tests_use_snake_case_document_fields(self):
+        tests = (ROOT / "test-messaging-rules.mjs").read_text(encoding="utf-8")
+        for legacy in (
+            "applicationId", "ownerId", "senderId", "fromBorrower",
+            "senderName", "sentAt", "storagePath", "uploadedAt",
+            "fullName", "dateOfBirth", "consentGiven", "createdAt",
+            "updatedAt", "replyEmail", "sampleData",
+        ):
+            self.assertNotIn(legacy, tests)
+
 
 if __name__ == "__main__":
     unittest.main()

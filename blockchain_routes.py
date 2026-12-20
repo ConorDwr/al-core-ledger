@@ -47,7 +47,6 @@ def _settlement_eligibility_error(application):
     """Return an error for applications that cannot be settled."""
     if (
         application.get("sample_data") is True
-        or application.get("sampleData") is True
     ):
         return "Sample applications cannot be settled on the blockchain"
 
@@ -142,7 +141,6 @@ def register_blockchain_routes(app, db, require_auth, can_read):
         if eligibility_error:
             status_code = 403 if (
                 application.get("sample_data") is True
-                or application.get("sampleData") is True
             ) else 409
 
             return jsonify({"error": eligibility_error}), status_code
@@ -186,10 +184,7 @@ def register_blockchain_routes(app, db, require_auth, can_read):
             eligibility_error = _settlement_eligibility_error(current)
 
             if eligibility_error:
-                return "sample_data" if (
-                    current.get("sample_data") is True
-                    or current.get("sampleData") is True
-                ) else "not_eligible"
+                return "sample_data" if current.get("sample_data") is True else "not_eligible"
 
             state = current.get("settlement") or {}
             if state.get("status") == "settled":
@@ -314,7 +309,7 @@ def register_blockchain_routes(app, db, require_auth, can_read):
             return jsonify({
                 "application_id": app_id,
                 "settlement_status": "settled",
-                "loan_token_id": str(token_id),
+                "token_id": str(token_id),
                 "loan_note_tx_hash": loan_tx_hash,
                 "audit_tx_hash": audit_tx_hash,
                 "audit_hash": digest,
